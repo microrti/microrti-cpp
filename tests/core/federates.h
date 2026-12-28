@@ -4,9 +4,12 @@
 #pragma once
 
 #include <chrono>
+#include <codecvt>
 #include <functional>
+#include <locale>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <RTI/NullFederateAmbassador.h>
@@ -21,16 +24,24 @@ namespace tests
    // How long a test waits for what must happen. Long: only a failing test waits that long.
    std::chrono::seconds const PATIENCE(30);
 
+   // UTF-8 to and from the strings of the API: UTF-16 where a wchar_t has 16 bits (Windows), UTF-32 elsewhere.
+   typedef std::conditional<sizeof(wchar_t) == 2, std::codecvt_utf8_utf16<wchar_t>,
+                            std::codecvt_utf8<wchar_t>>::type Utf8;
+
+   inline std::wstring wide(std::string const& utf8)
+   {
+      return std::wstring_convert<Utf8>().from_bytes(utf8);
+   }
+
+   inline std::string narrow(std::wstring const& wide)
+   {
+      return std::wstring_convert<Utf8>("(not Unicode)").to_bytes(wide);
+   }
+
    // The path of a FOM module of tests/core/foms.
    inline std::wstring fom(std::string const& name)
    {
-      std::string const path = std::string(MICRORTI_TEST_FOMS) + "/" + name;
-      // ASCII, or UTF-8 that the library decodes itself: see the tests of the designators.
-      std::wstring wide;
-      for (unsigned char const c : path) {
-         wide += static_cast<wchar_t>(c);
-      }
-      return wide;
+      return wide(std::string(MICRORTI_TEST_FOMS) + "/" + name);
    }
 
    // A name no other test of the process uses: the federations of the RTI `embedded:` are common to all.

@@ -4,6 +4,12 @@
 
 #include <stdexcept>
 
+// The exceptions of the API are no std::exception: a test that ends with one tells its name.
+REGISTER_EXCEPTION_TRANSLATOR(rti1516_2025::Exception const& exception)
+{
+   return tests::narrow(exception.name() + L": " + exception.what()).c_str();
+}
+
 namespace tests
 {
    namespace

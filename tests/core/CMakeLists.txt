@@ -17,8 +17,14 @@ target_compile_definitions(test_core_parts PRIVATE MICRORTI_SOURCE_DIR="${PROJEC
 microrti_add_api_test(test_core SOURCES
    embedded_test.cpp
    federate.cpp
-   slice_test.cpp)
+   fom_designator_test.cpp
+   slice_test.cpp
+   system.cpp)
+if (WIN32)
+   target_link_libraries(test_core PRIVATE ws2_32)
+endif ()
 target_compile_definitions(test_core PRIVATE
+   MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
 
 # The first federation of the README, and one participant alone in the chat, on the RTI inside the process.
