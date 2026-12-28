@@ -42,7 +42,7 @@ foreach (test IN ITEMS test_core test_core_network)
 endforeach ()
 
 # A test that waits for ever is a failure: these take seconds, a few minutes at most under a sanitizer.
-set_tests_properties(test_core_parts test_core test_core_network PROPERTIES TIMEOUT 600)
+set_tests_properties(test_core_parts test_core test_core_network PROPERTIES TIMEOUT 300)
 
 # The first federation of the README, and one participant alone in the chat, on the RTI inside the process.
 if (TARGET hello)
