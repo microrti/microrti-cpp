@@ -1,7 +1,7 @@
-/* What the RTI library exports on ELF systems: the namespaces of the public headers, and nothing the compiler
- * makes of the C++ library or of the core. Within those namespaces the visibility of each class decides. macOS
- * has no need of a list: the visibility decides there for the C++ library too (tests/package/check_exports.py
- * checks both). */
+/* What the three libraries export on ELF systems: the namespaces of the public headers, and nothing the compiler
+ * makes of the C++ library, of the core or of a sanitizer, nor the _init and _fini that musl shows in every
+ * library. Within those namespaces the visibility of each class decides. macOS has no need of a list: the
+ * visibility decides there for the C++ library too (tests/package/check_exports.py checks both). */
 {
    global:
       _ZN12rti1516_2025*;

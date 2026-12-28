@@ -59,7 +59,12 @@ foreach (library rti fedtime authorizer)
       set_target_properties(microrti_${library} PROPERTIES INSTALL_RPATH "$ORIGIN")
       # A run path LD_LIBRARY_PATH goes before (DT_RUNPATH), which is not what every linker writes by default: a
       # federation puts its own logical time library there.
-      target_link_options(microrti_${library} PRIVATE "$<$<BOOL:${BUILD_SHARED_LIBS}>:LINKER:--enable-new-dtags>")
+      if (BUILD_SHARED_LIBS)
+         target_link_options(microrti_${library} PRIVATE "LINKER:--enable-new-dtags"
+            "LINKER:--version-script=${PROJECT_SOURCE_DIR}/cmake/exports.map")
+         set_property(TARGET microrti_${library} APPEND PROPERTY
+            LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/exports.map")
+      endif ()
    endif ()
    target_compile_features(microrti_${library} INTERFACE cxx_std_14)
 endforeach ()
@@ -97,10 +102,7 @@ elseif (APPLE)
    set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/reexported.txt")
 else ()
    # nodelete: the core has threads of its own, which must keep their code (native/include/microrti_core.h).
-   target_link_options(microrti_rti PRIVATE
-      "LINKER:--version-script=${PROJECT_SOURCE_DIR}/cmake/exports.map" "LINKER:--gc-sections"
-      "LINKER:-z,nodelete")
-   set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/exports.map")
+   target_link_options(microrti_rti PRIVATE "LINKER:--gc-sections" "LINKER:-z,nodelete")
    if (NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
       # A function declared and not written is found here, not in the programs of the users.
       target_link_options(microrti_rti PRIVATE "LINKER:-z,defs")
