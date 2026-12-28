@@ -7,6 +7,7 @@ microrti_add_part(encoding
    HLAopaqueData.cpp
    HLAvariantRecord.cpp
    arrays.cpp
+   datatype.cpp
    logical_times.cpp
    variants.cpp
    wire.cpp)

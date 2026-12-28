@@ -64,12 +64,18 @@ namespace microrti
       // nothing of a receiver that finds something else.
       std::size_t skip(Octets const& buffer, std::size_t start, std::size_t at, unsigned int boundary);
 
-      // A part of the element that begins at `start`, at its octet boundary. The part may be of a class of the
-      // federate: what it does to the buffer and the index it returns are checked.
-      void appendPart(DataElement const& part, Octets& buffer, std::size_t start);
-      std::size_t readPart(DataElement& part, Octets const& buffer, std::size_t start, std::size_t at);
+      // A part of the element that begins at `start`, at the octet boundary given. The part may be of a class of
+      // the federate: what it does to the buffer and the index it returns are checked.
+      void appendPart(DataElement const& part, unsigned int boundary, Octets& buffer, std::size_t start);
+      std::size_t readPart(DataElement& part, unsigned int boundary, Octets const& buffer, std::size_t start,
+                           std::size_t at);
 
       // The offset after a part whose encoding is asked for at `offset`.
+      std::size_t endOfPart(DataElement const& part, unsigned int boundary, std::size_t offset);
+
+      // The same at the octet boundary the part says it has.
+      void appendPart(DataElement const& part, Octets& buffer, std::size_t start);
+      std::size_t readPart(DataElement& part, Octets const& buffer, std::size_t start, std::size_t at);
       std::size_t endOfPart(DataElement const& part, std::size_t offset);
 
       // The other forms of encode and decode, by encodeInto and decodeFrom.
