@@ -673,7 +673,7 @@ TEST_CASE("many threads use one ambassador while its callbacks arrive")
    });
 }
 
-TEST_CASE("a thread that asks for the time factory during a Join is given that of the federation or none")
+TEST_CASE("a thread that asks for the times of the federation during a Join is given these or none")
 {
    Stage const stage(L"HLAinteger64Time");
    std::unique_ptr<Federate> const only = stage.connected(HLA_EVOKED);
@@ -694,14 +694,83 @@ TEST_CASE("a thread that asks for the time factory during a Join is given that o
          }
       }
    });
-   // Long enough for the thread to have asked in the middle of some of them.
-   for (int join = 0; join < 300 || right == 0; ++join) {
+   // A time of the other implementation has the same size: filled by mistake, it would have a value.
+   std::atomic<int> refused(0);
+   std::thread filling([&] {
+      while (!stop) {
+         try {
+            HLAfloat64Time time;
+            only->rti->queryLogicalTime(time);
+            ++wrong;
+         } catch (FederateNotExecutionMember const&) {
+         } catch (RTIinternalError const&) {
+            ++refused;
+         }
+      }
+   });
+   // Sent by mistake, an interval of the other implementation would be a lookahead.
+   std::atomic<int> invalid(0);
+   std::thread sending([&] {
+      while (!stop) {
+         try {
+            only->rti->enableTimeRegulation(HLAfloat64Interval(1.0));
+            ++wrong;
+         } catch (FederateNotExecutionMember const&) {
+         } catch (InvalidLookahead const&) {
+            ++invalid;
+         } catch (TimeRegulationAlreadyEnabled const&) {
+            ++wrong;
+         } catch (RequestForTimeRegulationPending const&) {
+            ++wrong;
+         }
+      }
+   });
+   // Long enough for the threads to have asked in the middle of some of them.
+   for (int join = 0; join < 300 || right == 0 || refused == 0 || invalid == 0; ++join) {
       only->rti->joinFederationExecution(L"test", FEDERATION);
       only->rti->resignFederationExecution(NO_ACTION);
    }
    stop = true;
    asking.join();
+   filling.join();
+   sending.join();
    CHECK(wrong.load() == 0);
+}
+
+TEST_CASE("a thread that finds the federate joined has its times at once, before Join returns to another")
+{
+   Stage const stage(L"HLAinteger64Time");
+   std::unique_ptr<Federate> const only = stage.connected(HLA_EVOKED);
+   only->rti->createFederationExecution(L"Floats", fom("Fleet.xml"), L"HLAfloat64Time");
+   VariableLengthData const octets = data("any");
+   std::string wrong;
+   for (int round = 0; round < 300 && wrong.empty(); ++round) {
+      // Each federation execution has not the times of the one before.
+      bool const floats = round % 2 != 0;
+      std::thread waiting([&] {
+         while (true) {
+            try {
+               // Answered without the RTI: nothing is quicker to notice the membership.
+               only->rti->decodeFederateHandle(octets);
+               break;
+            } catch (FederateNotExecutionMember const&) {
+            }
+         }
+         try {
+            std::unique_ptr<LogicalTimeFactory> const factory = only->rti->getTimeFactory();
+            only->rti->queryLogicalTime(*factory->makeInitial());
+            if (factory->getName() != (floats ? L"HLAfloat64Time" : L"HLAinteger64Time")) {
+               wrong = narrow(factory->getName());
+            }
+         } catch (rti1516_2025::Exception const& exception) {
+            wrong = narrow(exception.name() + L": " + exception.what());
+         }
+      });
+      only->rti->joinFederationExecution(L"test", floats ? L"Floats" : FEDERATION);
+      waiting.join();
+      only->rti->resignFederationExecution(NO_ACTION);
+   }
+   CHECK(wrong == "");
 }
 
 TEST_CASE("of two threads that join at once one does, and the federate has the times of the federation")

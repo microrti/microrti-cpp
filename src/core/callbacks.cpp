@@ -1260,5 +1260,137 @@ namespace microrti
                throw WireError("unknown callback " + std::to_string(alternative));
          }
       }
+
+      wchar_t const* nameOfCallback(int alternative)
+      {
+         switch (alternative) {
+            case 1:
+               return L"connectionLost";
+            case 2:
+               return L"reportFederationExecutions";
+            case 3:
+               return L"reportFederationExecutionMembers";
+            case 4:
+               return L"reportFederationExecutionDoesNotExist";
+            case 5:
+               return L"federateResigned";
+            case 6:
+               return L"synchronizationPointRegistrationSucceeded";
+            case 7:
+               return L"synchronizationPointRegistrationFailed";
+            case 8:
+               return L"announceSynchronizationPoint";
+            case 9:
+               return L"federationSynchronized";
+            case 10:
+               return L"initiateFederateSave";
+            case 11:
+               return L"initiateFederateSave";
+            case 12:
+               return L"federationSaved";
+            case 13:
+               return L"federationNotSaved";
+            case 14:
+               return L"federationSaveStatusResponse";
+            case 15:
+               return L"requestFederationRestoreSucceeded";
+            case 16:
+               return L"requestFederationRestoreFailed";
+            case 17:
+               return L"federationRestoreBegun";
+            case 18:
+               return L"initiateFederateRestore";
+            case 19:
+               return L"federationRestored";
+            case 20:
+               return L"federationNotRestored";
+            case 21:
+               return L"federationRestoreStatusResponse";
+            case 22:
+               return L"startRegistrationForObjectClass";
+            case 23:
+               return L"stopRegistrationForObjectClass";
+            case 24:
+               return L"turnInteractionsOn";
+            case 25:
+               return L"turnInteractionsOff";
+            case 26:
+               return L"objectInstanceNameReservationSucceeded";
+            case 27:
+               return L"objectInstanceNameReservationFailed";
+            case 28:
+               return L"multipleObjectInstanceNameReservationSucceeded";
+            case 29:
+               return L"multipleObjectInstanceNameReservationFailed";
+            case 30:
+               return L"discoverObjectInstance";
+            case 31:
+               return L"reflectAttributeValues";
+            case 32:
+               return L"reflectAttributeValues";
+            case 33:
+               return L"receiveInteraction";
+            case 34:
+               return L"receiveInteraction";
+            case 35:
+               return L"receiveDirectedInteraction";
+            case 36:
+               return L"receiveDirectedInteraction";
+            case 37:
+               return L"removeObjectInstance";
+            case 38:
+               return L"removeObjectInstance";
+            case 39:
+               return L"attributesInScope";
+            case 40:
+               return L"attributesOutOfScope";
+            case 41:
+               return L"provideAttributeValueUpdate";
+            case 42:
+               return L"turnUpdatesOnForObjectInstance";
+            case 43:
+               return L"turnUpdatesOnForObjectInstance";
+            case 44:
+               return L"turnUpdatesOffForObjectInstance";
+            case 45:
+               return L"confirmAttributeTransportationTypeChange";
+            case 46:
+               return L"reportAttributeTransportationType";
+            case 47:
+               return L"confirmInteractionTransportationTypeChange";
+            case 48:
+               return L"reportInteractionTransportationType";
+            case 49:
+               return L"requestAttributeOwnershipAssumption";
+            case 50:
+               return L"requestDivestitureConfirmation";
+            case 51:
+               return L"attributeOwnershipAcquisitionNotification";
+            case 52:
+               return L"attributeOwnershipUnavailable";
+            case 53:
+               return L"requestAttributeOwnershipRelease";
+            case 54:
+               return L"confirmAttributeOwnershipAcquisitionCancellation";
+            case 55:
+               return L"informAttributeOwnership";
+            case 56:
+               return L"attributeIsNotOwned";
+            case 57:
+               return L"attributeIsOwnedByRTI";
+            case 58:
+               return L"timeRegulationEnabled";
+            case 59:
+               return L"timeConstrainedEnabled";
+            case 60:
+               return L"flushQueueGrant";
+            case 61:
+               return L"timeAdvanceGrant";
+            case 62:
+               return L"requestRetraction";
+            default:
+               return L"";
+         }
+      }
    }
 }

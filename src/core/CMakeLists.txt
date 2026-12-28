@@ -3,6 +3,7 @@
 microrti_add_part(core
    ambassador.cpp
    api.cpp
+   callback_failure.cpp
    callbacks.cpp
    codec.cpp
    conveyed_region.cpp

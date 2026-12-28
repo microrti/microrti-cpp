@@ -156,11 +156,14 @@ namespace microrti
          void readTimeInto(Response const& response, LogicalTimeInterval& interval) const;
          // False, and the time untouched, when the answer is that there is none.
          bool readTimeQueryInto(Response const& response, LogicalTime& time) const;
-         bool isOfTheFederation(std::wstring const& implementationName) const;
+         // Raises RTIinternalError for a time given to a query, or an interval, that is not of the federation
+         // execution.
+         void requireTimeOfTheFederation(std::wstring const& implementationName) const;
          // The implementation of the federation execution joined; when not joined, that of the latest one or empty.
          std::wstring timeName() const;
+         // The same, or NotConnected or FederateNotExecutionMember.
+         std::wstring timeNameOfMember() const;
          std::wstring knownTimeName() const;
-         void setTimeName(std::wstring const& name);
 
          // The number of an enumerator. Another value raises `refusal` once the federate is known to be joined.
          template <class E>
