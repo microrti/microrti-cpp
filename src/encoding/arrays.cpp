@@ -74,6 +74,7 @@ namespace microrti
             void add(Slot slot)
             {
                match(slot, _slots.size());
+               slot.share(_prototype.layout());
                _slots.push_back(std::move(slot));
             }
 
@@ -85,6 +86,7 @@ namespace microrti
                   match(copy, index);
                   if (slot.owned()) {
                      learn(slot);
+                     copy.share(_prototype.layout());
                      slot = std::move(copy);
                   } else {
                      slot.write(copy);

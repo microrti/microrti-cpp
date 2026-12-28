@@ -67,6 +67,34 @@ TEST_CASE("a variant record pads to the largest boundary of all the alternatives
    checkEncoding(wide, wideBlank, 8, "00 00 00 00 00 00 00 00 05");
 }
 
+TEST_CASE("a variant record that was encoded is placed by what it was given since")
+{
+   HLAvariantRecord element{octet(0)};
+   element.addVariant(octet(1), octet(9));
+   CHECK(hex(element.encode()) == "01 09");
+   element.addVariant(octet(2), int32(7));
+   element.setDiscriminant(octet(1));
+   CHECK(hex(element.encode()) == "01 00 00 00 09");
+   element.addVariant(octet(3), HLAvariantRecord(example(1)));
+   CHECK(hex(element.encode()) == "03 00 00 00 01 00 00 00 01 02 03 04");
+
+   // In the place of a copy, an element of the caller, which may be given variants at any time.
+   HLAvariantRecord inner = example(1);
+   element.setVariantPointer(octet(3), &inner);
+   HLAvariantRecord const before(element);
+   CHECK(hex(element.encode()) == "03 00 00 00 01 00 00 00 01 02 03 04");
+   inner.addVariant(octet(4), int64(5));
+   inner.setDiscriminant(octet(1));
+   CHECK(hex(element.encode()) == "03 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 01 02 03 04");
+   HLAvariantRecord const after(element);
+   element.setDiscriminant(octet(1));
+   CHECK(hex(element.encode()) == "01 00 00 00 00 00 00 00 09");
+   CHECK(element.getOctetBoundary() == 8);
+   // A copy has a copy of it, as it was.
+   CHECK(hex(before.encode()) == "03 00 00 00 01 00 00 00 01 02 03 04");
+   CHECK(hex(after.encode()) == "03 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 01 02 03 04");
+}
+
 TEST_CASE("a discriminant declared without alternative is the variant record")
 {
    HLAvariantRecord blank = example(3);

@@ -9,17 +9,47 @@ namespace microrti
 {
    namespace internal
    {
-      Variants::Variants(DataElement const& prototype)
-         : _discriminant(copyOf(prototype)), _alternatives(), _declared(), _selected(false)
+      Variants::Variants(DataElement const& prototype, Maker maker)
+         : _maker(maker),
+           _discriminant(copyOf(prototype)),
+           _alternatives(),
+           _declared(),
+           _selected(false),
+           _layout(made())
       {
       }
 
       Variants::Variants(Variants const& rhs)
-         : _discriminant(copyOf(*rhs._discriminant)),
+         : _maker(rhs._maker),
+           _discriminant(copyOf(*rhs._discriminant)),
            _alternatives(rhs._alternatives),
            _declared(rhs._declared),
-           _selected(rhs._selected)
+           _selected(rhs._selected),
+           _layout(rhs.layout())
       {
+      }
+
+      LayoutPtr Variants::made() const
+      {
+         Layout::Alternatives layouts;
+         for (Alternatives::value_type const& alternative : _alternatives) {
+            layouts.emplace(alternative.first, alternative.second.layout());
+         }
+         for (Octets const& key : _declared) {
+            layouts.emplace(key, nullptr);
+         }
+         return _maker(*_discriminant, std::move(layouts));
+      }
+
+      void Variants::settle()
+      {
+         _layout.reset();
+         for (Alternatives::value_type const& alternative : _alternatives) {
+            if (!alternative.second.owned()) {
+               return;
+            }
+         }
+         _layout = made();
       }
 
       Octets Variants::keyOf(DataElement const& discriminant) const
@@ -61,6 +91,7 @@ namespace microrti
          if (!_alternatives.insert(std::make_pair(key, std::move(alternative))).second) {
             refuse(L"the discriminant already has a variant");
          }
+         settle();
          selectKey(key);
       }
 
@@ -84,10 +115,14 @@ namespace microrti
          if (!found->second.accepts(value)) {
             refuse(L"the value does not have the datatype of the variant of the discriminant");
          }
+         LayoutPtr const before = found->second.layout();
          if (lent != nullptr) {
-            found->second.refer(lent, found->second.layout());
+            found->second.refer(lent, before);
          } else {
             found->second.set(value);
+         }
+         if (!found->second.says(before)) {
+            settle();
          }
          selectKey(key);
       }
@@ -108,7 +143,9 @@ namespace microrti
       void Variants::select(DataElement const& discriminant)
       {
          Octets const key = keyOf(discriminant);
-         _declared.insert(key);
+         if (_declared.insert(key).second && find(key) == nullptr) {
+            settle();
+         }
          selectKey(key);
       }
 
@@ -147,20 +184,9 @@ namespace microrti
          return boundary;
       }
 
-      Layout::Alternatives Variants::layouts() const
-      {
-         Layout::Alternatives layouts;
-         for (Alternatives::value_type const& alternative : _alternatives) {
-            layouts.emplace(alternative.first, alternative.second.layout());
-         }
-         for (Octets const& key : _declared) {
-            layouts.emplace(key, nullptr);
-         }
-         return layouts;
-      }
-
       void Variants::learn(Variants const& other)
       {
+         _layout.reset();
          for (Alternatives::value_type const& alternative : other._alternatives) {
             Alternatives::iterator const found = _alternatives.find(alternative.first);
             if (found != _alternatives.end()) {
@@ -172,6 +198,7 @@ namespace microrti
             }
          }
          _declared.insert(other._declared.begin(), other._declared.end());
+         settle();
       }
 
       void Variants::dropValues()

@@ -71,6 +71,14 @@ namespace microrti
             return owned() && _said == layout;
          }
 
+         // Keeps the layout of the array instead of that of a copy if both say the same, for says() to see it.
+         void share(LayoutPtr const& layout)
+         {
+            if (owned() && !says(layout) && united(_said, layout) == _said && united(layout, _said) == layout) {
+               _said = layout;
+            }
+         }
+
          // The octet boundary of a part that has nothing else to say of its datatype, 0 for any other.
          unsigned int plainBoundary() const
          {

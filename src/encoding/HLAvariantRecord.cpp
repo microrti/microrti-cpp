@@ -11,6 +11,7 @@
 #include <RTI/encoding/HLAvariantRecord.h>
 
 #include <algorithm>
+#include <utility>
 
 #include <RTI/VariableLengthData.h>
 
@@ -24,11 +25,16 @@ namespace rti1516_2025
    class HLAvariantRecordImplementation : public Constructed
    {
    public:
-      explicit HLAvariantRecordImplementation(DataElement const& prototype) : variants(prototype) {}
+      explicit HLAvariantRecordImplementation(DataElement const& prototype)
+         : variants(prototype, [](DataElement const& discriminant, Layout::Alternatives alternatives) {
+              return Layout::variants(discriminant.getOctetBoundary(), std::move(alternatives));
+           })
+      {
+      }
 
       LayoutPtr layout() const override
       {
-         return Layout::variants(variants.discriminant().getOctetBoundary(), variants.layouts());
+         return variants.layout();
       }
 
       void learn(Constructed const& other) override
