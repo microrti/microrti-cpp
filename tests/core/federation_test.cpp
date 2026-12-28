@@ -673,6 +673,64 @@ TEST_CASE("many threads use one ambassador while its callbacks arrive")
    });
 }
 
+TEST_CASE("a thread that asks for the time factory during a Join is given that of the federation or none")
+{
+   Stage const stage(L"HLAinteger64Time");
+   std::unique_ptr<Federate> const only = stage.connected(HLA_EVOKED);
+   std::atomic<bool> stop(false);
+   std::atomic<int> right(0);
+   std::atomic<int> wrong(0);
+   std::thread asking([&] {
+      while (!stop) {
+         try {
+            if (only->rti->getTimeFactory()->getName() == L"HLAinteger64Time") {
+               ++right;
+            } else {
+               ++wrong;
+            }
+         } catch (FederateNotExecutionMember const&) {
+         } catch (rti1516_2025::Exception const&) {
+            ++wrong;
+         }
+      }
+   });
+   // Long enough for the thread to have asked in the middle of some of them.
+   for (int join = 0; join < 300 || right == 0; ++join) {
+      only->rti->joinFederationExecution(L"test", FEDERATION);
+      only->rti->resignFederationExecution(NO_ACTION);
+   }
+   stop = true;
+   asking.join();
+   CHECK(wrong.load() == 0);
+}
+
+TEST_CASE("of two threads that join at once one does, and the federate has the times of the federation")
+{
+   Stage const stage(L"HLAinteger64Time");
+   std::unique_ptr<Federate> const only = stage.connected(HLA_EVOKED);
+   int wrong = 0;
+   for (int round = 0; round < 200; ++round) {
+      std::atomic<int> joined(0);
+      std::atomic<int> refused(0);
+      auto const join = [&] {
+         try {
+            only->rti->joinFederationExecution(L"test", FEDERATION);
+            ++joined;
+         } catch (FederateAlreadyExecutionMember const&) {
+            ++refused;
+         }
+      };
+      std::thread other(join);
+      join();
+      other.join();
+      if (joined != 1 || refused != 1 || only->rti->getTimeFactory()->getName() != L"HLAinteger64Time") {
+         ++wrong;
+      }
+      only->rti->resignFederationExecution(NO_ACTION);
+   }
+   CHECK(wrong == 0);
+}
+
 TEST_CASE("a federate answers within its callbacks")
 {
    inBothModels([](CallbackModel model) {

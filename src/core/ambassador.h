@@ -157,7 +157,9 @@ namespace microrti
          // False, and the time untouched, when the answer is that there is none.
          bool readTimeQueryInto(Response const& response, LogicalTime& time) const;
          bool isOfTheFederation(std::wstring const& implementationName) const;
+         // The implementation of the federation execution joined; that of the latest one, or empty, when not joined.
          std::wstring timeName() const;
+         std::wstring knownTimeName() const;
          void setTimeName(std::wstring const& name);
 
          // The number of an enumerator. Another value raises `refusal` once the federate is known to be joined.
@@ -181,6 +183,9 @@ namespace microrti
          // waiting for. The destructor needs it as little as any other object's: nobody else may use the
          // ambassador then, and the core takes that end at any time.
          std::mutex _lifecycle;
+         // Held by a Join while it lasts. A Join waits for the answer of the RTI alone, never for a callback, so
+         // that any thread may wait for its end.
+         mutable std::mutex _joining;
          mutable std::mutex _mutex;
          // The logical time implementation of the latest Join that returned; empty while another one lasts.
          std::wstring _timeName;
