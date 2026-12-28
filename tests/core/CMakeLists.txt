@@ -15,6 +15,7 @@ target_compile_definitions(test_core_parts PRIVATE MICRORTI_SOURCE_DIR="${PROJEC
 
 # test_core: the public API, linked to the three libraries like a federate, on the RTI inside the process.
 microrti_add_api_test(test_core SOURCES
+   circle_test.cpp
    embedded_test.cpp
    federate.cpp
    federation_test.cpp
