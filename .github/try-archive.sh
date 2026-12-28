@@ -37,5 +37,7 @@ done
 echo "== the C++ sources on the core alone"
 cmake -S . -B "$work/again" -DCMAKE_BUILD_TYPE=Release "-DMICRORTI_CORE_LIBRARY=$core" "$@"
 cmake --build "$work/again" --config Release --parallel "${JOBS:-4}"
-ctest --test-dir "$work/again" -C Release --output-on-failure --parallel "${JOBS:-4}"
+# Without a server nor, in most containers, a Clang: the exports were checked where the archive was built.
+MAY_SKIP="test_core_network test_core_exit_* exports_every-declaration" \
+  .github/run-tests.sh "$work/again" -C Release --parallel "${JOBS:-4}"
 echo "the archive works"

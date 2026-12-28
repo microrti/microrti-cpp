@@ -71,7 +71,9 @@ write.
 * Each archive is built on its own platform, those of Linux in the images of the Python wheels (`manylinux_2_28`,
   `musllinux_1_2`), which fixes the oldest glibc and musl; the C++ layer for glibc is compiled by GCC 8.
 * The test suite runs on the libraries of the archive where they are built (Release, and Debug too on Windows). The
-  network tests are skipped there: they need the server of MicroRTI, and the CI runs them.
+  network tests are skipped there: they need the server of MicroRTI, and the CI runs them. A test skipped without
+  being in the written list of `.github/build-archive.sh` is a failure (`.github/run-tests.sh`); in the CI that list is
+  empty.
 * The three libraries export what the public headers declare, all of it and nothing else
   (`tests/package/check_exports.py`, which has Clang read the headers).
 * The archive is unpacked, in a directory whose name has a space, where there is no Rust: AlmaLinux 8 (glibc 2.28,
