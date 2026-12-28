@@ -5,6 +5,7 @@
 
 #include "core/codec.h"
 
+#include <cstdint>
 #include <string>
 
 #include "core/conveyed_region.h"
@@ -81,6 +82,20 @@ TEST_CASE("handles, sets and maps")
    std::string const set = field(1, field(1, "z")) + field(1, field(1, "y")) + number(3, 1);
    CHECK(readHandleSet<FederateHandleSet>(read(set)) ==
          FederateHandleSet{make<FederateHandle>("y"), make<FederateHandle>("z")});
+}
+
+TEST_CASE("received values are placed for any type, wherever they were in the message")
+{
+   std::string message;
+   for (std::size_t length = 1; length <= 8; ++length) {
+      message += field(1, field(1, field(1, std::string(length, 'h'))) + field(2, std::string(40, 'v')));
+   }
+   ParameterHandleValueMap const values = readHandleValueMap<ParameterHandleValueMap>(read(message));
+   REQUIRE(values.size() == 8);
+   for (auto const& value : values) {
+      CHECK(string(value.second) == std::string(40, 'v'));
+      CHECK(reinterpret_cast<std::uintptr_t>(value.second.data()) % alignof(double) == 0);
+   }
 }
 
 TEST_CASE("attributes with their regions")

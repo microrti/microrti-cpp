@@ -127,6 +127,9 @@ namespace microrti
             // The RTI sends the handles in their order: the place is found at once.
             auto const place = values.emplace_hint(values.end(), std::piecewise_construct,
                                                    std::forward_as_tuple(handle), std::forward_as_tuple());
+            // A copy, though the message outlives the callback and its octets could be lent. They lie at any
+            // address there. No alignment is promised (12.12.6.4), but there are federates that cast `data()` to a
+            // type of theirs, which the copy makes safe, and only large values would gain from lending.
             place->second.setData(value.data, value.size);
          }
          return values;
