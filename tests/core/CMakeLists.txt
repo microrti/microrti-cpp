@@ -29,6 +29,30 @@ target_compile_definitions(test_core PRIVATE
    MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
 
+# The end of a process whose federate did not resign, one scenario per process, on a server: skipped without one.
+add_executable(core_exit_program exit_program.cpp system.cpp)
+microrti_compile_settings(core_exit_program)
+target_include_directories(core_exit_program PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(core_exit_program PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer Threads::Threads)
+if (WIN32)
+   target_link_libraries(core_exit_program PRIVATE ws2_32)
+endif ()
+target_compile_definitions(core_exit_program PRIVATE
+   MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+   MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
+set(scenarios local leaked static namespace callback-evoked callback-immediate threads)
+if (APPLE AND NOT BUILD_SHARED_LIBS)
+   # A limit of static libraries there: see src/core/process_end.cpp.
+   list(REMOVE_ITEM scenarios namespace)
+endif ()
+foreach (scenario IN LISTS scenarios)
+   add_test(NAME test_core_exit_${scenario} COMMAND core_exit_program ${scenario})
+   set_tests_properties(test_core_exit_${scenario} PROPERTIES
+      TIMEOUT 120
+      SKIP_RETURN_CODE 77
+      FAIL_REGULAR_EXPRESSION "panicked")
+endforeach ()
+
 # The first federation of the README, and one participant alone in the chat, on the RTI inside the process.
 if (TARGET hello)
    add_test(NAME example_hello COMMAND hello)

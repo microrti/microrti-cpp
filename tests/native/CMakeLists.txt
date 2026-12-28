@@ -4,6 +4,7 @@ enable_language(C)
 add_executable(test_native
    ambassador_test.cpp
    c_program.c
+   circle_test.cpp
    embedded_test.cpp
    interface_test.cpp
    lifetime_test.cpp
@@ -14,6 +15,7 @@ target_compile_definitions(test_native PRIVATE "MICRORTI_NATIVE_DIR=\"${MICRORTI
 target_include_directories(test_native SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/tests/third_party")
 target_link_libraries(test_native PRIVATE microrti_core_c Threads::Threads)
 add_test(NAME test_native COMMAND test_native)
+set_tests_properties(test_native PROPERTIES TIMEOUT 900 FAIL_REGULAR_EXPRESSION "panicked")
 
 # The end of the process, one scenario per process. A panic of the core is a failure even when it is caught.
 add_executable(native_exit_program exit_program.cpp)

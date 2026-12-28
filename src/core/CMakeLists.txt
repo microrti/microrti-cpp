@@ -13,6 +13,7 @@ microrti_add_part(core
    federate_gate.cpp
    fom_modules.cpp
    handles.cpp
+   process_end.cpp
    services.cpp
    wire.cpp)
 target_include_directories(microrti_core PRIVATE "${PROJECT_SOURCE_DIR}/native/include")

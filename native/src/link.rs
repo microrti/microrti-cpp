@@ -1,0 +1,176 @@
+//! The links to RTIs outside the process, and their end with it.
+//!
+//! An RTI on the network keeps the session of a federate that vanished, for it to come back (12.13): the
+//! federate stays joined for minutes, and holds back the time of the others if it was regulating. A process
+//! that ends therefore closes the sessions still open: the RTI then resigns the federates at once, with
+//! their automatic resign directive. An RTI inside the process ends with it.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use microrti_client::proto::{CallRequest, CallResponse, CallbackResponse};
+use microrti_client::{ConfigurationUsage, LinkCallback, LinkError, LinkState, RtiLink};
+
+use crate::ending::{Over, process_ends, process_is_ending};
+
+/// A link of the client to an RTI on the network, which [`end_connections`] can close.
+pub struct NetworkLink {
+    link: Arc<dyn RtiLink>,
+    closing: AtomicBool,
+    /// Set once the link is closed: the RTI was told, or could not be.
+    closed: Over,
+}
+
+static OPEN: Mutex<Vec<Weak<NetworkLink>>> = Mutex::new(Vec::new());
+
+impl NetworkLink {
+    /// Takes over a link just opened.
+    pub fn new(link: Arc<dyn RtiLink>) -> Result<Arc<Self>, LinkError> {
+        let network =
+            Arc::new(NetworkLink { link, closing: AtomicBool::new(false), closed: Over::default() });
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if process_is_ending() {
+            drop(open);
+            network.close();
+            return Err(LinkError::Unreachable("the process is ending".to_owned()));
+        }
+        open.retain(|link| link.strong_count() > 0);
+        open.push(Arc::downgrade(&network));
+        Ok(network)
+    }
+}
+
+impl RtiLink for NetworkLink {
+    fn call(&self, request: CallRequest) -> Result<CallResponse, LinkError> {
+        self.link.call(request)
+    }
+
+    fn call_timeout(
+        &self,
+        request: CallRequest,
+        timeout: Duration,
+    ) -> Result<Option<CallResponse>, LinkError> {
+        self.link.call_timeout(request, timeout)
+    }
+
+    fn next_callback(&self, timeout: Option<Duration>) -> Result<Option<LinkCallback>, LinkError> {
+        self.link.next_callback(timeout)
+    }
+
+    fn respond(&self, id: u64, response: CallbackResponse) -> Result<(), LinkError> {
+        self.link.respond(id, response)
+    }
+
+    fn state(&self) -> LinkState {
+        self.link.state()
+    }
+
+    fn close(&self) {
+        if !self.closing.swap(true, Ordering::SeqCst) {
+            self.link.close();
+            self.closed.set();
+        }
+    }
+
+    fn configuration_usage(&self) -> ConfigurationUsage {
+        self.link.configuration_usage()
+    }
+}
+
+/// The last step of the process: closes the connections to RTIs on the network, all at the same time, and
+/// waits for that no longer than `limit`. Waits for no callback, and uses no thread-local data that `exit`
+/// destroys: the calling thread may have called `exit` inside a callback.
+///
+/// Without such a connection this does nothing at all.
+pub fn end_connections(limit: Duration) {
+    let links: Vec<Arc<NetworkLink>> = {
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let links: Vec<_> = open.drain(..).filter_map(|link| link.upgrade()).collect();
+        if links.is_empty() {
+            return;
+        }
+        process_ends(limit);
+        links
+    };
+    let deadline = Instant::now().checked_add(limit);
+    let closing: Vec<_> = links
+        .iter()
+        .filter(|link| {
+            let link = Arc::clone(link);
+            thread::Builder::new().spawn(move || link.close()).is_ok()
+        })
+        .collect();
+    for link in closing {
+        match deadline {
+            Some(deadline) => link.closed.wait_until(deadline),
+            None => link.closed.wait(),
+        }
+    }
+    // The last owner of a link stops its threads, which this one may not be able to do any more.
+    std::mem::forget(links);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A link whose close takes until the signal is set.
+    struct Slow(Arc<Over>);
+
+    impl RtiLink for Slow {
+        fn call(&self, _: CallRequest) -> Result<CallResponse, LinkError> {
+            Err(LinkError::Closed)
+        }
+
+        fn next_callback(&self, _: Option<Duration>) -> Result<Option<LinkCallback>, LinkError> {
+            Err(LinkError::Closed)
+        }
+
+        fn respond(&self, _: u64, _: CallbackResponse) -> Result<(), LinkError> {
+            Err(LinkError::Closed)
+        }
+
+        fn state(&self) -> LinkState {
+            LinkState::Open
+        }
+
+        fn close(&self) {
+            self.0.wait();
+        }
+    }
+
+    /// One test for all of it: a process ends only once.
+    #[test]
+    fn the_end_of_the_process_waits_for_its_links_up_to_the_limit() {
+        let (never, soon) = (Arc::new(Over::default()), Arc::new(Over::default()));
+        end_connections(Duration::from_secs(60));
+        assert!(!process_is_ending(), "without a link there is nothing to do");
+
+        let stuck = NetworkLink::new(Arc::new(Slow(never))).unwrap();
+        let answering = NetworkLink::new(Arc::new(Slow(Arc::clone(&soon)))).unwrap();
+        // A close that began before is waited for like the others.
+        let closing = Arc::clone(&answering);
+        let before = thread::spawn(move || closing.close());
+        let opener = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            soon.set();
+        });
+        let start = Instant::now();
+        end_connections(Duration::from_millis(500));
+        let lasted = start.elapsed();
+        assert!(lasted >= Duration::from_millis(500), "{lasted:?}");
+        assert!(lasted < Duration::from_secs(30), "{lasted:?}");
+        assert!(answering.closed.is_over());
+        assert!(!stuck.closed.is_over());
+        before.join().unwrap();
+        opener.join().unwrap();
+
+        // A connection made after that would stay open.
+        let closed = Arc::new(Over::default());
+        closed.set();
+        let late = NetworkLink::new(Arc::new(Slow(closed)));
+        assert!(matches!(late, Err(LinkError::Unreachable(_))));
+    }
+}

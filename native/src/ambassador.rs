@@ -3,12 +3,14 @@
 //! The ambassador of the client keeps everything that has state. The services the C++ side encodes itself
 //! go through it as raw calls, and the callbacks reach the C++ side as the messages the RTI sent.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use microrti_client::embedded::EmbeddedRti;
-use microrti_client::proto::{CallRequest, CallResponse, CallbackRequest};
+use microrti_client::proto::{
+    CallRequest, CallResponse, CallbackRequest, DisconnectRequest, call_request, call_response,
+};
 use microrti_client::testing::MockLink;
 use microrti_client::{
     CallbackModel, ConfigurationResult, Credentials, FederateInternalError, FomModule, LinkError,
@@ -17,9 +19,11 @@ use microrti_client::{
 };
 use prost::Message;
 
-use crate::embedded::{SHARED_SCHEME, reach_shared};
-use crate::ending::{Delivery, Over, this_thread};
+use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
+use crate::ending::process_is_ending;
+use crate::link::NetworkLink;
 use crate::registry::Registry;
+use crate::waiting::{Connection, Orders, Wait};
 
 /// The RTI ambassadors the C++ side holds.
 pub static AMBASSADORS: Registry<Ambassador> = Registry::new("RTI ambassador");
@@ -34,8 +38,30 @@ pub enum Source {
     Mock(Arc<MockLink>),
 }
 
+/// The link of the last Connect, which belongs to the client: gone when the client let go of it.
+#[derive(Default)]
+struct Opened {
+    link: Mutex<Option<Weak<dyn RtiLink>>>,
+    /// The link leads to an RTI outside the process.
+    network: AtomicBool,
+}
+
+impl Opened {
+    fn set(&self, link: &Arc<dyn RtiLink>, network: bool) {
+        *self.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(link));
+        self.network.store(network, Ordering::SeqCst);
+    }
+
+    fn link(&self) -> Option<Arc<dyn RtiLink>> {
+        self.link.lock().unwrap_or_else(PoisonError::into_inner).as_ref()?.upgrade()
+    }
+}
+
 /// Opens the link of a Connect.
-struct Connector(Source);
+struct Connector {
+    source: Source,
+    opened: Arc<Opened>,
+}
 
 impl LinkFactory for Connector {
     fn open(&self, configuration: &RtiConfiguration) -> Result<Arc<dyn RtiLink>, LinkError> {
@@ -45,16 +71,22 @@ impl LinkFactory for Connector {
     /// Through the process-wide connectors the scheme of the RTI address may choose the link: the result
     /// of Connect then tells that the address was used (4.2).
     fn open_selected(&self, configuration: &RtiConfiguration) -> Result<(Arc<dyn RtiLink>, bool), LinkError> {
-        match &self.0 {
-            Source::Embedded(embedded) => embedded.open_selected(configuration),
-            Source::Mock(link) => Ok((Arc::clone(link) as Arc<dyn RtiLink>, false)),
+        let mut network = false;
+        let (link, chosen) = match &self.source {
+            Source::Embedded(embedded) => embedded.open_selected(configuration)?,
+            Source::Mock(link) => (Arc::clone(link) as Arc<dyn RtiLink>, false),
             Source::Global => {
-                if scheme(configuration.rti_address()).as_deref() == Some(SHARED_SCHEME) {
+                let scheme = scheme(configuration.rti_address());
+                if scheme.as_deref() == Some(SHARED_SCHEME) {
                     reach_shared();
                 }
-                global_connectors().open_selected(configuration)
+                let (link, chosen) = global_connectors().open_selected(configuration)?;
+                network = !scheme.as_deref().is_some_and(is_embedded);
+                (if network { NetworkLink::new(link)? } else { link }, chosen)
             }
-        }
+        };
+        self.opened.set(&link, network);
+        Ok((link, chosen))
     }
 }
 
@@ -68,41 +100,51 @@ fn scheme(address: &str) -> Option<String> {
     valid.then(|| scheme.to_ascii_lowercase())
 }
 
-/// The receiver of the callbacks of one connection. The fields are dropped in this order: `over` is set
-/// when the receiver of the C++ side is gone.
+/// The receiver of the callbacks of one connection. The fields are dropped in this order: the end of the
+/// connection is told when the receiver of the C++ side is gone.
 struct Receiver<F> {
     deliver: F,
-    /// The thread that is inside `deliver`, by [`this_thread`]; zero for none.
-    busy: Arc<AtomicUsize>,
-    _over: SetWhenDropped,
+    end: SetWhenDropped,
 }
 
-struct SetWhenDropped(Arc<Over>);
+struct SetWhenDropped(Arc<Connection>);
 
 impl Drop for SetWhenDropped {
     fn drop(&mut self) {
-        self.0.set();
+        self.0.over.set();
     }
 }
 
 impl<F: Fn(&[u8], Option<&str>) -> Option<String>> Receiver<F> {
-    fn deliver(&self, request: &[u8], time: Option<&str>) -> Option<String> {
-        let _delivery = Delivery::begin();
-        self.busy.store(this_thread(), Ordering::Relaxed);
-        let failure = (self.deliver)(request, time);
-        self.busy.store(0, Ordering::Relaxed);
-        failure
+    fn deliver(&self, rti: Option<RtiAmbassador>, request: &CallbackRequest) -> Option<String> {
+        let time = rti.as_ref().and_then(RtiAmbassador::callback_time_implementation_name);
+        let obey = |orders: Orders| {
+            if let Some(rti) = rti {
+                if orders.close {
+                    rti.close();
+                } else if orders.disable {
+                    // Who gave the order knows already whether it can be done.
+                    let _ = rti.disable_callbacks();
+                }
+            }
+        };
+        self.end.0.deliver(|| (self.deliver)(&request.encode_to_vec(), time.as_deref()), obey).flatten()
     }
 }
 
 /// An RTI ambassador as the C++ side sees it.
+///
+/// What waits for the callback in progress goes through [`Wait`]. When that would close a circle, the
+/// callback in progress gets [`Orders`] in place of the wait.
 pub struct Ambassador {
     rti: RtiAmbassador,
     mock: Option<Arc<MockLink>>,
-    /// The thread that is delivering a callback of this ambassador; zero for none.
-    busy: Arc<AtomicUsize>,
-    /// The receivers of the connections made so far, without those that are gone.
-    receivers: Mutex<Vec<Arc<Over>>>,
+    opened: Arc<Opened>,
+    /// The connections made so far and the one of a Connect in progress, without those that are over.
+    connections: Mutex<Vec<Arc<Connection>>>,
+    /// Held during Connect, Disconnect and Close: the client may otherwise leave a new connection without
+    /// its receiver.
+    turn: Mutex<()>,
     /// Set by [`Ambassador::end`].
     ended: AtomicBool,
 }
@@ -114,11 +156,13 @@ impl Ambassador {
             Source::Mock(mock) => Some(Arc::clone(mock)),
             _ => None,
         };
+        let opened = Arc::<Opened>::default();
         Ambassador {
-            rti: RtiAmbassador::with_connector(Connector(source)),
+            rti: RtiAmbassador::with_connector(Connector { source, opened: Arc::clone(&opened) }),
             mock,
-            busy: Arc::default(),
-            receivers: Mutex::default(),
+            opened,
+            connections: Mutex::default(),
+            turn: Mutex::default(),
             ended: AtomicBool::new(false),
         }
     }
@@ -134,73 +178,156 @@ impl Ambassador {
     /// is returning and after a resignation. It returns what went wrong in the federate ambassador, if
     /// anything did.
     pub fn connect(
-        &self,
+        self: &Arc<Self>,
         model: CallbackModel,
         deliver: impl Fn(&[u8], Option<&str>) -> Option<String> + Send + Sync + 'static,
         configuration: Option<&RtiConfiguration>,
         credentials: Option<&Credentials>,
     ) -> RtiResult<ConfigurationResult> {
+        if self.within_callback() {
+            // For the client to refuse (12.8).
+            return self.rti.connect_raw(|_| Ok(()), model, configuration, credentials);
+        }
+        let circle =
+            || RtiError::internal("the callback in progress of the last connection waits for this one");
+        let _turn = self.turn().ok_or_else(circle)?;
+        // For the callback in progress of a connection that was lost. Those of the new one may begin before
+        // Connect has returned: nobody waits for them here.
+        let _wait = Wait::begin(self.connections()).ok_or_else(circle)?;
+        let connection = Arc::<Connection>::default();
+        self.connections.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::clone(&connection));
         let rti = self.rti.downgrade();
-        let over = Arc::new(Over::default());
-        let receiver =
-            Receiver { deliver, busy: Arc::clone(&self.busy), _over: SetWhenDropped(Arc::clone(&over)) };
+        let opened = Arc::clone(&self.opened);
+        let receiver = Receiver { deliver, end: SetWhenDropped(Arc::clone(&connection)) };
         let federate = move |request: CallbackRequest| {
-            let time = rti.upgrade().and_then(|rti| rti.callback_time_implementation_name());
-            match receiver.deliver(&request.encode_to_vec(), time.as_deref()) {
+            if process_is_ending() && opened.network.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            match receiver.deliver(rti.upgrade(), &request) {
                 None => Ok(()),
                 Some(failure) => Err(FederateInternalError::new(failure)),
             }
         };
         let result = self.rti.connect_raw(federate, model, configuration, credentials)?;
-        {
-            let mut receivers = self.receivers.lock().unwrap_or_else(PoisonError::into_inner);
-            receivers.retain(|receiver| !receiver.is_over());
-            receivers.push(over);
-        }
-        // Either `end` finds the receiver in the list, or its flag is seen here.
+        connection.made.store(true, Ordering::SeqCst);
+        // Either `end` waits for the connection, or its flag is seen here.
         if self.ended.load(Ordering::SeqCst) {
-            self.close();
+            while !self.finish() && !self.leave(Some(self)) {}
             return Err(RtiError::internal("the RTI ambassador was released during Connect"));
         }
         Ok(result)
     }
 
     /// [`Ambassador::close`] for good: a Connect in progress on another thread will fail.
-    pub fn end(&self) {
+    pub fn end(self: Arc<Self>) {
         self.ended.store(true, Ordering::SeqCst);
-        self.close();
+        if self.within_callback() {
+            return self.rti.close();
+        }
+        while !self.finish() && !self.leave(Some(&self)) {}
     }
 
     /// Disconnect (4.3). Afterwards the receiver of the callbacks is gone.
     pub fn disconnect(&self) -> RtiResult<()> {
-        let receivers = self.receivers();
-        self.rti.disconnect()?;
-        receivers.iter().for_each(|receiver| receiver.wait());
+        if self.within_callback() {
+            // For the client to refuse (12.8).
+            return self.rti.disconnect();
+        }
+        let turn = self.turn();
+        self.ask_to_disconnect()?;
+        self.close_in(turn);
         Ok(())
     }
 
     /// Ends the connection without Disconnect, whatever the state of the federate. Afterwards the receiver
-    /// of the callbacks is gone, except when a callback of this ambassador calls: then it goes once that
-    /// callback has returned.
+    /// of the callbacks is gone, except when a callback of this ambassador calls, or one the callback in
+    /// progress waits for: then it goes once the callback in progress has returned.
     pub fn close(&self) {
-        let receivers = self.receivers();
-        let within = self.rti.is_within_callback();
+        if self.within_callback() {
+            return self.rti.close();
+        }
+        self.close_in(self.turn());
+    }
+
+    fn close_in(&self, turn: Option<MutexGuard<'_, ()>>) {
+        // Who has no turn is in a circle already.
+        if turn.is_some() && self.finish() {
+            return;
+        }
+        // The callback in progress may wait for this turn.
+        drop(turn);
+        while !self.leave(None) && !self.finish() {}
+    }
+
+    /// Ends the connection and waits for its receiver to go; does nothing and returns false when that would
+    /// close a circle.
+    fn finish(&self) -> bool {
+        let connections = self.connections();
+        let Some(_wait) = Wait::begin(connections.clone()) else { return false };
         self.rti.close();
-        if !within {
-            receivers.iter().for_each(|receiver| receiver.wait());
+        // The client lets go of the receiver, but the thread that was delivering the last callback may be
+        // the one that drops it, a moment after the client tells that the connection has ended.
+        for connection in connections.iter().filter(|connection| connection.made.load(Ordering::SeqCst)) {
+            connection.over.wait();
+        }
+        true
+    }
+
+    /// Ends the connection now and leaves the rest to the callback in progress, which `released` lasts as
+    /// long as; does nothing and returns false when no callback is in progress any more.
+    fn leave(&self, released: Option<&Arc<Self>>) -> bool {
+        let connections = self.connections();
+        let left = connections.iter().any(|connection| {
+            connection.order(|orders| {
+                orders.close = true;
+                orders.keep = orders.keep.take().or_else(|| released.cloned());
+            })
+        });
+        if left {
+            connections.iter().for_each(|connection| connection.mute());
+            if let Some(link) = self.opened.link() {
+                link.close();
+            }
+            // The client notices: services fail with NotConnected from here on.
+            let _ = self.rti.is_connected();
+        }
+        left
+    }
+
+    /// The exchange of Disconnect. A connection that is gone needs none.
+    fn ask_to_disconnect(&self) -> RtiResult<()> {
+        let Some(link) = self.opened.link() else { return Ok(()) };
+        let request = call_request::CallRequest::DisconnectRequest(DisconnectRequest {});
+        match link.call(CallRequest { call_request: Some(request) }) {
+            Ok(CallResponse { call_response: Some(call_response::CallResponse::DisconnectResponse(_)) })
+            | Err(LinkError::Lost(_) | LinkError::Closed) => Ok(()),
+            Ok(CallResponse { call_response: Some(call_response::CallResponse::ExceptionData(refusal)) }) => {
+                Err(RtiError::from_exception_data(&refusal))
+            }
+            Ok(_) => Err(RtiError::internal("unexpected response to Disconnect")),
+            Err(error) => Err(RtiError::internal(error.to_string())),
         }
     }
 
-    /// The receivers of the connections made until now. The client lets go of the one of a connection it
-    /// ends, but the thread that was delivering its last callback may be the one that drops it, a moment
-    /// after the client tells that the connection has ended.
-    fn receivers(&self) -> Vec<Arc<Over>> {
-        self.receivers.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    /// Waits for its turn, which another thread may hold while it waits for the callback in progress;
+    /// `None` when that would close a circle.
+    fn turn(&self) -> Option<MutexGuard<'_, ()>> {
+        let _wait = Wait::begin(self.connections())?;
+        Some(self.turn.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// [`Ambassador::within_callback`] for a thread whose thread-local data is gone.
-    pub fn delivering_here(&self) -> bool {
-        self.busy.load(Ordering::Relaxed) == this_thread()
+    /// The connections whose receiver is still there, the one of a Connect in progress too.
+    pub fn connections(&self) -> Vec<Arc<Connection>> {
+        let mut connections = self.connections.lock().unwrap_or_else(PoisonError::into_inner);
+        connections.retain(|connection| !connection.over.is_over());
+        connections.clone()
+    }
+
+    /// True when the calling thread is delivering a callback of this ambassador: the six services of 12.8
+    /// are refused there. Also right on a thread whose thread-local data is gone.
+    pub fn within_callback(&self) -> bool {
+        let connections = self.connections.lock().unwrap_or_else(PoisonError::into_inner);
+        connections.iter().any(|connection| connection.delivers_here())
     }
 
     /// Join Federation Execution (4.11), with the optional federate name and FOM modules. The federation
@@ -221,8 +348,18 @@ impl Ambassador {
         self.rti.resign_federation_execution(action)
     }
 
-    /// Evoke Callback (10.57) without `maximum`, Evoke Multiple Callbacks (10.58) with it.
+    /// Evoke Callback (10.57) without `maximum`, Evoke Multiple Callbacks (10.58) with it. Evokes nothing
+    /// when another thread is delivering a callback that waits for the calling one.
     pub fn evoke(&self, minimum: Duration, maximum: Option<Duration>) -> RtiResult<bool> {
+        let _wait = if self.within_callback() {
+            // For the client to refuse (12.8).
+            None
+        } else {
+            match Wait::begin(self.connections()) {
+                None => return Ok(false),
+                wait => wait,
+            }
+        };
         match maximum {
             None => self.rti.evoke_callback(minimum),
             Some(maximum) => self.rti.evoke_multiple_callbacks(minimum, maximum),
@@ -231,12 +368,33 @@ impl Ambassador {
 
     /// Enable Callbacks (10.59).
     pub fn enable_callbacks(&self) -> RtiResult<()> {
-        self.rti.enable_callbacks()
+        self.rti.enable_callbacks()?;
+        self.order(|orders| orders.disable = false);
+        Ok(())
     }
 
-    /// Disable Callbacks (10.60).
+    /// Disable Callbacks (10.60). Waits for the callback in progress on another thread, unless that one
+    /// waits for the calling one: it then disables the callbacks itself, before another can begin.
     pub fn disable_callbacks(&self) -> RtiResult<()> {
-        self.rti.disable_callbacks()
+        if self.within_callback() {
+            return self.rti.disable_callbacks();
+        }
+        loop {
+            if let Some(_wait) = Wait::begin(self.connections()) {
+                return self.rti.disable_callbacks();
+            }
+            // Refused during a save or a restore like Disable Callbacks, but without waiting. No callback
+            // can begin before the one in progress has returned, enabled or not.
+            self.rti.enable_callbacks()?;
+            if self.order(|orders| orders.disable = true) {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Changes the orders of the callback in progress; returns false when there is none.
+    fn order(&self, change: impl Fn(&mut Orders)) -> bool {
+        self.connections().iter().any(|connection| connection.order(&change))
     }
 
     /// 0 when not connected, 1 when connected, 2 when joined to a federation execution. Also notices a
@@ -249,12 +407,6 @@ impl Ambassador {
         } else {
             0
         }
-    }
-
-    /// True when the calling thread is delivering a callback of this ambassador: the six services of 12.8
-    /// are refused there.
-    pub fn within_callback(&self) -> bool {
-        self.rti.is_within_callback()
     }
 
     /// Exchanges one service the C++ side encoded. An exception of the RTI is a successful exchange: it

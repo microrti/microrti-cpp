@@ -11,11 +11,14 @@
 //!   ambassador, which handles the connection as for a typed service.
 //! * Callbacks reach the C++ side as the `CallbackRequest` messages the RTI sent, not decoded.
 //! * An ambassador or an embedded RTI is a number of a [`registry`], never an address.
-//! * What happens when a connection or the process ends is in [`ending`].
+//! * Who waits for the callback in progress, and what is done when that would never end, is in [`waiting`].
+//! * What happens when the process ends is in [`ending`] and [`link`].
 //! * [`ffi`] is the only file with `unsafe` code: it turns the pointers of a call into slices and back.
 
 mod ambassador;
 mod embedded;
 mod ending;
 pub mod ffi;
+mod link;
 mod registry;
+mod waiting;
