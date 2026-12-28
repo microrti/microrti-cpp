@@ -27,7 +27,7 @@ namespace microrti
 
          std::size_t countWithin(Octet const* data, std::size_t size, std::size_t index, std::size_t withoutOctets)
          {
-            std::uint64_t const count = readBits(data, size, index, COUNT_SIZE, true);
+            std::uint32_t const count = readBits<std::uint32_t>(data, size, index, true);
             std::size_t const remaining = size - index - COUNT_SIZE;
             if (count > GREATEST_COUNT) {
                refuse(L"a negative count at index " + std::to_wstring(index));
@@ -59,34 +59,12 @@ namespace microrti
          }
       }
 
-      void appendBits(Octets& buffer, std::uint64_t bits, unsigned int size, bool bigEndian)
-      {
-         Octet octets[sizeof(bits)];
-         for (unsigned int i = 0; i < size; ++i) {
-            unsigned int const shift = 8 * (bigEndian ? size - 1 - i : i);
-            octets[i] = static_cast<Octet>(static_cast<unsigned char>(bits >> shift));
-         }
-         buffer.insert(buffer.end(), octets, octets + size);
-      }
-
-      std::uint64_t readBits(Octet const* data, std::size_t size, std::size_t index, unsigned int length,
-                             bool bigEndian)
-      {
-         need(size, index, length);
-         std::uint64_t bits = 0;
-         for (unsigned int i = 0; i < length; ++i) {
-            unsigned int const shift = 8 * (bigEndian ? length - 1 - i : i);
-            bits |= static_cast<std::uint64_t>(static_cast<unsigned char>(data[index + i])) << shift;
-         }
-         return bits;
-      }
-
       void appendCount(Octets& buffer, std::size_t count)
       {
          if (count > GREATEST_COUNT) {
             refuse(std::to_wstring(count) + L" elements: an element count is an HLAinteger32BE");
          }
-         appendBits(buffer, count, COUNT_SIZE, true);
+         appendBits(buffer, static_cast<std::uint32_t>(count), true);
       }
 
       std::size_t readCount(Octet const* data, std::size_t size, std::size_t index)
@@ -101,7 +79,10 @@ namespace microrti
 
       void pad(Octets& buffer, std::size_t start, unsigned int boundary)
       {
-         buffer.resize(buffer.size() + paddingAt(buffer.size() - start, boundary));
+         std::size_t const padding = paddingAt(buffer.size() - start, boundary);
+         if (padding != 0) {
+            buffer.resize(buffer.size() + padding);
+         }
       }
 
       std::size_t skip(Octets const& buffer, std::size_t start, std::size_t at, unsigned int boundary)

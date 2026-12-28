@@ -67,14 +67,22 @@ namespace microrti
       // Appends the count and the code units of a string.
       template <class Char> void appendUtf16(std::basic_string<Char> const& text, Octets& buffer)
       {
-         appendCount(buffer, utf16Length(text));
+         std::size_t const units = utf16Length(text);
+         appendCount(buffer, units);
+         std::size_t const at = buffer.size();
+         buffer.resize(at + 2 * units);
+         Octet* to = buffer.data() + at;
+         auto const put = [&to](std::uint32_t unit) {
+            putBits(to, static_cast<std::uint16_t>(unit), true);
+            to += 2;
+         };
          for (Char character : text) {
             std::uint32_t const c = codeOf(character);
             if (c >= 0x10000) {
-               appendBits(buffer, 0xD800 + ((c - 0x10000) >> 10), 2, true);
-               appendBits(buffer, 0xDC00 + ((c - 0x10000) & 0x3FF), 2, true);
+               put(0xD800 + ((c - 0x10000) >> 10));
+               put(0xDC00 + ((c - 0x10000) & 0x3FF));
             } else {
-               appendBits(buffer, c, 2, true);
+               put(c);
             }
          }
       }
@@ -87,7 +95,7 @@ namespace microrti
          std::size_t const first = index + COUNT_SIZE;
          need(size, first, 2 * count);
          auto const unit = [&](std::size_t i) {
-            return static_cast<std::uint32_t>(readBits(data, size, first + 2 * i, 2, true));
+            return std::uint32_t{getBits<std::uint16_t>(data + first + 2 * i, true)};
          };
          std::basic_string<Char> read;
          read.reserve(count);

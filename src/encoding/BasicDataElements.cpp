@@ -71,12 +71,12 @@ namespace microrti
             {
                Bits bits;
                std::memcpy(&bits, &value, sizeof(bits));
-               appendBits(buffer, bits, sizeof(T), BIG_ENDIAN_FIRST);
+               appendBits(buffer, bits, BIG_ENDIAN_FIRST);
             }
 
             static std::size_t read(Octet const* data, std::size_t size, std::size_t index, T& value)
             {
-               Bits const bits = static_cast<Bits>(readBits(data, size, index, sizeof(T), BIG_ENDIAN_FIRST));
+               Bits const bits = readBits<Bits>(data, size, index, BIG_ENDIAN_FIRST);
                std::memcpy(&value, &bits, sizeof(bits));
                return index + sizeof(T);
             }
@@ -122,12 +122,12 @@ namespace microrti
 
             static void append(bool const& value, Octets& buffer)
             {
-               appendBits(buffer, value ? 1 : 0, 4, true);
+               appendBits(buffer, std::uint32_t{value ? 1u : 0u}, true);
             }
 
             static std::size_t read(Octet const* data, std::size_t size, std::size_t index, bool& value)
             {
-               std::uint64_t const number = readBits(data, size, index, 4, true);
+               std::uint32_t const number = readBits<std::uint32_t>(data, size, index, true);
                if (number > 1) {
                   refuse(L"HLAboolean: " + std::to_wstring(number) + L" is neither HLAfalse nor HLAtrue");
                }
@@ -152,12 +152,12 @@ namespace microrti
             static void append(wchar_t const& value, Octets& buffer)
             {
                length(value);
-               appendBits(buffer, codeOf(value), 2, true);
+               appendBits(buffer, static_cast<std::uint16_t>(codeOf(value)), true);
             }
 
             static std::size_t read(Octet const* data, std::size_t size, std::size_t index, wchar_t& value)
             {
-               value = static_cast<wchar_t>(readBits(data, size, index, 2, true));
+               value = static_cast<wchar_t>(readBits<std::uint16_t>(data, size, index, true));
                return index + 2;
             }
          };
