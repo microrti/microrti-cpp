@@ -1,0 +1,20 @@
+# Prints the cross vectors of the logical times: what the Rust crate microrti-core answers, to which the C++
+# classes are compared octet for octet (tests/time/vectors_test.cpp). Not part of the build of the library. It
+# needs a Rust toolchain and the crate of crates.io named below. To make the file again, from the root of the
+# repository:
+#
+#   cargo run --locked --quiet --manifest-path tools/rust-vectors/time/Cargo.toml > tests/time/rust-vectors.txt
+#
+# For another version of the crate, that of native/Cargo.lock: change the version below and CRATE_VERSION in
+# src/main.rs, run `cargo update` in this directory, and commit Cargo.lock with the new vectors.
+[package]
+name = "time-vectors"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+microrti-core = "=0.8.1"
+
+# A package of its own: not a member of a workspace above it.
+[workspace]
