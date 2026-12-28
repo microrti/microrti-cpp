@@ -18,6 +18,7 @@ microrti_add_api_test(test_core SOURCES
    embedded_test.cpp
    federate.cpp
    fom_designator_test.cpp
+   network_test.cpp
    slice_test.cpp
    system.cpp)
 if (WIN32)
