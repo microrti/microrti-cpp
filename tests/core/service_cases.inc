@@ -7,8 +7,8 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModule = sample<std::wstring>(2);
-      expected.field("fomModule", fomModule);
+      auto const& fomModule = sampleModule(2);
+      expected.field("fomModule", inMessage(fomModule));
       auto const& logicalTimeImplementationName = std::wstring();
       rti.createFederationExecution(federationName, fomModule, logicalTimeImplementationName);
    },
@@ -19,8 +19,8 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModule = sample<std::wstring>(2);
-      expected.field("fomModule", fomModule);
+      auto const& fomModule = sampleModule(2);
+      expected.field("fomModule", inMessage(fomModule));
       auto const& logicalTimeImplementationName = sample<std::wstring>(3);
       expected.field("logicalTimeImplementationName", logicalTimeImplementationName);
       rti.createFederationExecution(federationName, fomModule, logicalTimeImplementationName);
@@ -32,8 +32,8 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModules = sample<std::vector<std::wstring>>(2);
-      expected.field("fomModules", fomModules);
+      auto const& fomModules = sampleModules(2);
+      expected.field("fomModules", inMessage(fomModules));
       auto const& logicalTimeImplementationName = std::wstring();
       rti.createFederationExecution(federationName, fomModules, logicalTimeImplementationName);
    },
@@ -44,8 +44,8 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModules = sample<std::vector<std::wstring>>(2);
-      expected.field("fomModules", fomModules);
+      auto const& fomModules = sampleModules(2);
+      expected.field("fomModules", inMessage(fomModules));
       auto const& logicalTimeImplementationName = sample<std::wstring>(3);
       expected.field("logicalTimeImplementationName", logicalTimeImplementationName);
       rti.createFederationExecution(federationName, fomModules, logicalTimeImplementationName);
@@ -57,8 +57,8 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModules = sample<std::vector<std::wstring>>(2);
-      expected.field("fomModules", fomModules);
+      auto const& fomModules = sampleModules(2);
+      expected.field("fomModules", inMessage(fomModules));
       auto const& mimModule = std::wstring();
       auto const& logicalTimeImplementationName = std::wstring();
       rti.createFederationExecutionWithMIM(federationName, fomModules, mimModule, logicalTimeImplementationName);
@@ -70,8 +70,8 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModules = sample<std::vector<std::wstring>>(2);
-      expected.field("fomModules", fomModules);
+      auto const& fomModules = sampleModules(2);
+      expected.field("fomModules", inMessage(fomModules));
       auto const& mimModule = std::wstring();
       auto const& logicalTimeImplementationName = sample<std::wstring>(4);
       expected.field("logicalTimeImplementationName", logicalTimeImplementationName);
@@ -84,10 +84,10 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModules = sample<std::vector<std::wstring>>(2);
-      expected.field("fomModules", fomModules);
-      auto const& mimModule = sample<std::wstring>(3);
-      expected.field("mimModule", mimModule);
+      auto const& fomModules = sampleModules(2);
+      expected.field("fomModules", inMessage(fomModules));
+      auto const& mimModule = sampleModule(3);
+      expected.field("mimModule", inMessage(mimModule));
       auto const& logicalTimeImplementationName = std::wstring();
       rti.createFederationExecutionWithMIM(federationName, fomModules, mimModule, logicalTimeImplementationName);
    },
@@ -98,10 +98,10 @@
    [](RTIambassador& rti, Expected& expected) {
       auto const& federationName = sample<std::wstring>(1);
       expected.field("federationName", federationName);
-      auto const& fomModules = sample<std::vector<std::wstring>>(2);
-      expected.field("fomModules", fomModules);
-      auto const& mimModule = sample<std::wstring>(3);
-      expected.field("mimModule", mimModule);
+      auto const& fomModules = sampleModules(2);
+      expected.field("fomModules", inMessage(fomModules));
+      auto const& mimModule = sampleModule(3);
+      expected.field("mimModule", inMessage(mimModule));
       auto const& logicalTimeImplementationName = sample<std::wstring>(4);
       expected.field("logicalTimeImplementationName", logicalTimeImplementationName);
       rti.createFederationExecutionWithMIM(federationName, fomModules, mimModule, logicalTimeImplementationName);
@@ -119,7 +119,7 @@
 {
    "listFederationExecutions()",
    "ListFederationExecutionsRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.listFederationExecutions();
    },
 },
@@ -190,35 +190,35 @@
 {
    "federateSaveBegun()",
    "FederateSaveBegunRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.federateSaveBegun();
    },
 },
 {
    "federateSaveComplete()",
    "FederateSaveCompleteRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.federateSaveComplete();
    },
 },
 {
    "federateSaveNotComplete()",
    "FederateSaveNotCompleteRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.federateSaveNotComplete();
    },
 },
 {
    "abortFederationSave()",
    "AbortFederationSaveRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.abortFederationSave();
    },
 },
 {
    "queryFederationSaveStatus()",
    "QueryFederationSaveStatusRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.queryFederationSaveStatus();
    },
 },
@@ -234,28 +234,28 @@
 {
    "federateRestoreComplete()",
    "FederateRestoreCompleteRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.federateRestoreComplete();
    },
 },
 {
    "federateRestoreNotComplete()",
    "FederateRestoreNotCompleteRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.federateRestoreNotComplete();
    },
 },
 {
    "abortFederationRestore()",
    "AbortFederationRestoreRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.abortFederationRestore();
    },
 },
 {
    "queryFederationRestoreStatus()",
    "QueryFederationRestoreStatusRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.queryFederationRestoreStatus();
    },
 },
@@ -899,21 +899,21 @@
 {
    "disableTimeRegulation()",
    "DisableTimeRegulationRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.disableTimeRegulation();
    },
 },
 {
    "enableTimeConstrained()",
    "EnableTimeConstrainedRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.enableTimeConstrained();
    },
 },
 {
    "disableTimeConstrained()",
    "DisableTimeConstrainedRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.disableTimeConstrained();
    },
 },
@@ -965,14 +965,14 @@
 {
    "enableAsynchronousDelivery()",
    "EnableAsynchronousDeliveryRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.enableAsynchronousDelivery();
    },
 },
 {
    "disableAsynchronousDelivery()",
    "DisableAsynchronousDeliveryRequest",
-   [](RTIambassador& rti, Expected& expected) {
+   [](RTIambassador& rti, Expected&) {
       rti.disableAsynchronousDelivery();
    },
 },

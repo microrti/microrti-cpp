@@ -807,24 +807,35 @@ def generate_enums(proto_enums, api_enums):
 # ---------------------------------------------------------------------------------------------------------
 
 
+# The parameters that are designators of FOM modules, and what makes a sample of each in the tests.
+MODULES = {"fomModule": "sampleModule", "mimModule": "sampleModule", "fomModules": "sampleModules"}
+
+
 def generate_service_cases(cases):
     lines = [HEADER.rstrip()]
     for method, variant in cases:
         output = RESULT_PARAMETERS.get(method.name)
         lines += ["{", '   "%s",' % method.signature(), '   "%s",' % variant.request,
                   "   [](RTIambassador& rti, Expected& expected) {"]  # fmt: skip
+        start = len(lines) - 1
         arguments = []
         for index, p in enumerate(method.parameters):
             if p.name == output:
                 lines.append("      Output<%s> %s;" % (p.kind, p.name))
                 arguments.append("%s.value()" % p.name)
                 continue
-            value = variant.samples.get(p.name, "sample<%s>(%d)" % (p.kind, index + 1))
+            value = "sample<%s>(%d)" % (p.kind, index + 1)
+            shown = p.name
+            if p.name in MODULES:
+                # The designator of a module; plain text would be the path of a file.
+                value = "%s(%d)" % (MODULES[p.name], index + 1)
+                shown = "inMessage(%s)" % p.name
+            value = variant.samples.get(p.name, value)
             holder = "auto const& %s = " % p.name if p.mode == "in" else "%s const %s = " % (p.kind, p.name)
             lines.append("      %s%s;" % (holder, value))
             arguments.append(p.name)
             if p.name not in variant.without:
-                lines.append('      expected.field("%s", %s);' % (variant.aliases.get(p.name, p.name), p.name))
+                lines.append('      expected.field("%s", %s);' % (variant.aliases.get(p.name, p.name), shown))
         call = "rti.%s(" % method.name
         if output:
             call = ("bool const defined = " if method.returns == "bool" else "") + call
@@ -834,6 +845,8 @@ def generate_service_cases(cases):
         lines += wrap("      " + call, arguments, "         ", closing)
         if output:
             lines.append("      expected.result(%s%s);" % ("defined, " if method.returns == "bool" else "", output))
+        if not any("expected." in line for line in lines[start:]):
+            lines[start] = lines[start].replace("Expected& expected", "Expected&")
         lines += ["   },", "},"]
     return "\n".join(lines) + "\n"
 

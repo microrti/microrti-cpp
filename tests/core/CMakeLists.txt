@@ -2,9 +2,14 @@
 microrti_add_part_test(test_core_parts PARTS foundation time core SOURCES
    codec_test.cpp
    handles_test.cpp
+   mock.cpp
+   samples.cpp
+   schema.cpp
+   services_test.cpp
    wire_test.cpp
    "${PROJECT_SOURCE_DIR}/src/fedtime/LogicalTimeFactoryFactory.cpp")
 target_link_libraries(test_core_parts PRIVATE microrti_core_c)
+target_compile_definitions(test_core_parts PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 # test_core: the public API, linked to the three libraries like a federate, on the RTI inside the process.
 microrti_add_api_test(test_core SOURCES
