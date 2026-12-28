@@ -173,8 +173,10 @@ namespace
          } else {
             // The callbacks are disabled, for all of them, until they are enabled again.
             require(eventually([&] { return !member->receiver.inProgress(); }), "a callback does not return");
+            // The second may have begun before Disable Callbacks took effect, not after it has returned.
+            size_t const count = member->receiver.count();
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
-            CHECK(member->receiver.count() == 1);
+            CHECK(member->receiver.count() == count);
             CHECK(enable(member->id) == "");
             CHECK(member->receiver.waitFor(2));
          }

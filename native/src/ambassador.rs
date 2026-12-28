@@ -259,10 +259,10 @@ impl Ambassador {
         while !self.leave(None) && !self.finish() {}
     }
 
-    /// Ends the connection and waits for its receiver to go; does nothing and returns false when that would
-    /// close a circle.
+    /// Ends the connection and waits for its receiver to go; returns false when that would close a circle, with
+    /// no more than the callbacks stopped.
     fn finish(&self) -> bool {
-        let connections = self.connections();
+        let connections = self.mute();
         let Some(_wait) = Wait::begin(connections.clone()) else { return false };
         self.rti.close();
         // The client lets go of the receiver, but the thread that was delivering the last callback may be
@@ -274,9 +274,10 @@ impl Ambassador {
     }
 
     /// Ends the connection now and leaves the rest to the callback in progress, which `released` lasts as
-    /// long as; does nothing and returns false when no callback is in progress any more.
+    /// long as; returns false when no callback is in progress any more, with no more than the callbacks
+    /// stopped.
     fn leave(&self, released: Option<&Arc<Self>>) -> bool {
-        let connections = self.connections();
+        let connections = self.mute();
         let left = connections.iter().any(|connection| {
             connection.order(|orders| {
                 orders.close = true;
@@ -284,7 +285,6 @@ impl Ambassador {
             })
         });
         if left {
-            connections.iter().for_each(|connection| connection.mute());
             if let Some(link) = self.opened.link() {
                 link.close();
             }
@@ -292,6 +292,14 @@ impl Ambassador {
             let _ = self.rti.is_connected();
         }
         left
+    }
+
+    /// Stops the callbacks of the connections, which are about to end, and returns them. First of all: once a
+    /// [`Wait`] has begun, the callback in progress may see a circle, return, and make room for another.
+    fn mute(&self) -> Vec<Arc<Connection>> {
+        let connections = self.connections();
+        connections.iter().for_each(|connection| connection.mute());
+        connections
     }
 
     /// The exchange of Disconnect. A connection that is gone needs none.
@@ -312,6 +320,9 @@ impl Ambassador {
     /// Waits for its turn, which another thread may hold while it waits for the callback in progress;
     /// `None` when that would close a circle.
     fn turn(&self) -> Option<MutexGuard<'_, ()>> {
+        if let Ok(turn) = self.turn.try_lock() {
+            return Some(turn);
+        }
         let _wait = Wait::begin(self.connections())?;
         Some(self.turn.lock().unwrap_or_else(PoisonError::into_inner))
     }
