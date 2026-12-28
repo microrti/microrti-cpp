@@ -136,26 +136,7 @@ jobs:
           restore-keys: tests-${{ matrix.name }}-
 
       - name: Fetch the MicroRTI server of the release
-        env:
-          ARCHIVE: ${{ matrix.server }}
-          SHA256: ${{ matrix.sha256 }}
-        run: |
-          mkdir -p .rti && cd .rti
-          curl --proto '=https' --tlsv1.2 --silent --show-error --fail --location --remote-name \
-            "https://github.com/microrti/microrti/releases/download/$MICRORTI_REF/$ARCHIVE"
-          if command -v sha256sum > /dev/null; then
-            echo "$SHA256  $ARCHIVE" | sha256sum --check -
-          else
-            echo "$SHA256  $ARCHIVE" | shasum --algorithm 256 --check -
-          fi
-          case "$ARCHIVE" in
-            # The bash of the Windows runners has no unzip; Windows PowerShell is always there.
-            *.zip)
-              powershell -NoProfile -Command "Expand-Archive -LiteralPath '$ARCHIVE' -DestinationPath unpacked"
-              mv unpacked/microrti.exe . ;;
-            *) tar -xzf "$ARCHIVE" --strip-components 1 "${ARCHIVE%.tar.gz}/microrti" ;;
-          esac
-          ./microrti --version
+        run: .github/fetch-server.sh "${{ matrix.server }}" "${{ matrix.sha256 }}"
 
       - name: Configure
         env:
@@ -209,6 +190,7 @@ jobs:
             # which takes a nightly toolchain.
             nightly: nightly-2026-12-20
     env:
+      MICRORTI_BIN: ${{ github.workspace }}/.rti/microrti
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -227,6 +209,10 @@ jobs:
             native/target
           key: sanitizer-${{ matrix.sanitizer }}-${{ hashFiles('native/Cargo.lock') }}
           restore-keys: sanitizer-${{ matrix.sanitizer }}-
+      - name: Fetch the MicroRTI server of the release
+        run: |
+          .github/fetch-server.sh microrti-x86_64-unknown-linux-gnu.tar.gz \
+            96d91a0cda5a870164af60173bfb1b62f10690fac253c4e3b8b458352451db44
       - name: Build the core with the thread sanitizer
         if: matrix.nightly
         working-directory: native
