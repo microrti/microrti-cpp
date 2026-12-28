@@ -272,23 +272,34 @@ TEST_CASE("every resign action is sent as itself")
 
 TEST_CASE("a federation execution with logical times nobody knows is left again")
 {
-   NullFederateAmbassador federate;
-   Mock mock;
-   mock.connect(federate);
-   mock.requests();
-   mock.reply("JoinFederationExecutionResponse", joinResult("NoSuchTime"));
-   try {
-      mock.rti().joinFederationExecution(L"type", L"federation");
-      FAIL("joined");
-   } catch (CouldNotCreateLogicalTimeFactory const& exception) {
-      CHECK(exception.what().find(L"NoSuchTime") != std::wstring::npos);
+   // The last three make the logical time library throw (see time_library.cpp).
+   std::map<std::string, std::wstring> const reasons = {
+      {"NoSuchTime", L"has no factory"},
+      {"ThrowsOfTheApi", L"failed: of the API"},
+      {"ThrowsStandard", L"failed: standard"},
+      {"ThrowsNumber", L"threw something that is no exception class"},
+   };
+   for (auto const& reason : reasons) {
+      CAPTURE(reason.first);
+      NullFederateAmbassador federate;
+      Mock mock;
+      mock.connect(federate);
+      mock.requests();
+      mock.reply("JoinFederationExecutionResponse", joinResult(reason.first));
+      try {
+         mock.rti().joinFederationExecution(L"type", L"federation");
+         FAIL("joined");
+      } catch (CouldNotCreateLogicalTimeFactory const& exception) {
+         CHECK(toUtf8(exception.what()).find(reason.first) != std::string::npos);
+         CHECK(exception.what().find(reason.second) != std::wstring::npos);
+      }
+      std::vector<Mock::Request> const requests = mock.requests();
+      REQUIRE(requests.size() == 2);
+      CHECK(requests[1].type == "ResignFederationExecutionRequest");
+      CHECK(Schema::get().show(requests[1].type, requests[1].content) == "{resignAction: NO_ACTION}");
+      CHECK(raisedBy([&] { mock.rti().getTimeFactory(); }) == "FederateNotExecutionMember");
+      CHECK_NOTHROW(mock.join());
    }
-   std::vector<Mock::Request> const requests = mock.requests();
-   REQUIRE(requests.size() == 2);
-   CHECK(requests[1].type == "ResignFederationExecutionRequest");
-   CHECK(Schema::get().show(requests[1].type, requests[1].content) == "{resignAction: NO_ACTION}");
-   CHECK(raisedBy([&] { mock.rti().getTimeFactory(); }) == "FederateNotExecutionMember");
-   CHECK_NOTHROW(mock.join());
 }
 
 TEST_CASE("the time factory is that of the federation execution")

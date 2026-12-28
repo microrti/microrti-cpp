@@ -11,6 +11,7 @@
 #include <RTI/auth/HLAplainTextPassword.h>
 
 #include "core/federate.h"
+#include "core/system.h"
 
 using namespace tests;
 using microrti::EmbeddedRti;
@@ -327,4 +328,18 @@ TEST_CASE("the policy and the time limit of the FOM modules an RTI reads by URL"
    CHECK(rti.fomUrlTimeout().count() == 3600);
    rti.setFomUrlPolicy(FomUrlPolicy::unrestricted());
    CHECK(rti.fomUrlPolicy().kind() == FomUrlPolicy::UNRESTRICTED);
+}
+
+TEST_CASE("an RTI that cannot be reached is a failure of the connection")
+{
+   Events events;
+   std::unique_ptr<RTIambassador> const rti = makeAmbassador();
+   RtiConfiguration const configuration =
+      address(L"tcp://127.0.0.1:" + std::to_wstring(closedPort())).withAdditionalSettings(L"FED_TIMEOUT_CONNECT=2");
+   CHECK_THROWS_AS(rti->connect(events, HLA_EVOKED, configuration), ConnectionFailed);
+   CHECK_FALSE(microrti::isConnected(*rti));
+   CHECK_THROWS_AS(rti->createFederationExecution(L"Nowhere", fom("Fleet.xml")), NotConnected);
+   // The ambassador is as good as new.
+   rti->connect(events, HLA_EVOKED, embedded());
+   CHECK(microrti::isConnected(*rti));
 }

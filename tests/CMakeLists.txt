@@ -8,3 +8,9 @@ add_subdirectory(encoding)
 add_subdirectory(core)
 add_subdirectory(native)
 add_subdirectory(package)
+
+# The tests docs/CONFORMANCE.md cites exist.
+find_package(Python3 3.8 COMPONENTS Interpreter)
+if (Python3_FOUND)
+   add_test(NAME conformance_page COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_conformance.py")
+endif ()

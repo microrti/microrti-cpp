@@ -645,7 +645,7 @@ def generate_callbacks(messages, oneofs, methods, clauses):
     by_name = {}
     for method in methods:
         by_name.setdefault(method.name, []).append(method)
-    used, branches = {}, []
+    used, branches, names = {}, [], []
     i9, i12, i15, i18 = " " * 12, " " * 15, " " * 18, " " * 21
     for message, _, number in oneofs["CallbackRequest"]:
         fields = messages[message]
@@ -674,6 +674,7 @@ def generate_callbacks(messages, oneofs, methods, clauses):
             declarations += declared
             reads.append((field_number, statement))
             arguments.append(argument)
+        names += [i9 + "case %d:" % number, i12 + 'return L"%s";' % method.name]
         branches.append(i9 + "case %d: { // %s (%s)" % (number, message, clause))
         branches += [i12 + line for line in declarations]
         if reads:
@@ -733,6 +734,17 @@ def generate_callbacks(messages, oneofs, methods, clauses):
     lines += [
         "            default:",
         '               throw WireError("unknown callback " + std::to_string(alternative));',
+        "         }",
+        "      }",
+        "",
+        "      wchar_t const* nameOfCallback(int alternative)",
+        "      {",
+        "         switch (alternative) {",
+    ]
+    lines += names
+    lines += [
+        "            default:",
+        '               return L"";',
         "         }",
         "      }",
         "   }",
