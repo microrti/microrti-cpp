@@ -354,6 +354,11 @@ TEST_CASE("counts of a variable array that cannot be honest are refused")
       CAPTURE(wrong);
       CHECK_THROWS_AS(array.decode(data(wrong)), EncoderException);
    }
+   try {
+      array.decode(data("ff ff ff ff"));
+   } catch (EncoderException const& e) {
+      CHECK((e.what() == L"a negative count at index 0"));
+   }
 }
 
 TEST_CASE("elements without octets decode on their count, up to 65536 in one value")
@@ -392,6 +397,8 @@ TEST_CASE("an element of the federate that misbehaves is refused")
 {
    HLAfixedArray before(Triplet(0, Triplet::ENDS_BEFORE), 2);
    CHECK_THROWS_AS(before.decode(data("01 02 03 00 04 05 06")), EncoderException);
+   HLAfixedRecord inside = record(int32(0), Triplet(0, Triplet::ENDS_BEFORE));
+   CHECK_THROWS_AS(inside.decode(data("00 00 00 01 01 02 03")), EncoderException);
    HLAfixedArray after(Triplet(0, Triplet::ENDS_AFTER), 1);
    CHECK_THROWS_AS(after.decode(data("01 02 03")), EncoderException);
    HLAfixedArray const removes(Triplet(0, Triplet::REMOVES_OCTETS), 2);

@@ -217,6 +217,8 @@ TEST_CASE("a refused decoding changes nothing and says where the octets end")
    CHECK(number.get() == 7);
    CHECK_THROWS_AS(number.decode(VariableLengthData()), EncoderException);
    CHECK_THROWS_AS(number.decodeFrom(Octets(), std::numeric_limits<size_t>::max()), EncoderException);
+   // An index so large that adding the length to it comes back to the start of the octets.
+   CHECK_THROWS_AS(number.decodeFrom(filled(8, 0), std::numeric_limits<size_t>::max() - 1), EncoderException);
    CHECK_THROWS_AS(HLAoctet().decodeFrom(Octets(), 0), EncoderException);
    CHECK_THROWS_AS(HLAoctetPairBE().decode(data("01")), EncoderException);
    CHECK(number.get() == 7);

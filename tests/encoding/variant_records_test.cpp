@@ -210,6 +210,18 @@ TEST_CASE_TEMPLATE("a record without a discriminant cannot be encoded", Record, 
    CHECK_THROWS_AS(Record(element).encode(), EncoderException);
    element.setDiscriminant(octet(5));
    CHECK(element.getEncodedLength() == element.encode().size());
+
+   // Decoding gives one.
+   Record received{octet(0)};
+   received.addVariant(octet(1), octet(2));
+   Record blank{octet(0)};
+   blank.addVariant(octet(1), octet(0));
+   blank.decode(received.encode());
+   CHECK(hex(blank.encode()) == hex(received.encode()));
+   Record fresh{octet(0)};
+   fresh.decode(element.encode());
+   CHECK(selected(fresh.getDiscriminant()) == 5);
+   CHECK(hex(fresh.encode()) == hex(element.encode()));
 }
 
 TEST_CASE_TEMPLATE("each way to name a discriminant selects it", Record, HLAvariantRecord,

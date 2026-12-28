@@ -54,6 +54,11 @@ TEST_CASE_TEMPLATE("a time that is not defined is the empty array", T, Times, In
    V value(7);
    CHECK_THROWS_AS(blank.get(value), EncoderException);
    CHECK(value.value == 7);
+   try {
+      blank.get(value);
+   } catch (EncoderException const& e) {
+      CHECK((e.what() == L"the element holds no time"));
+   }
 }
 
 TEST_CASE_TEMPLATE("a time element keeps and copies the value it is given", T, Times, Intervals)
