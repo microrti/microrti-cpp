@@ -3,4 +3,6 @@ add_library(microrti_test_main INTERFACE)
 target_sources(microrti_test_main INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp")
 
 add_subdirectory(foundation)
+add_subdirectory(time)
 add_subdirectory(encoding)
+add_subdirectory(core)
