@@ -197,8 +197,14 @@ jobs:
         include:
           - sanitizer: address-undefined
             flags: -fsanitize=address,undefined -fno-sanitize-recover=all
+            c: clang
+            cxx: clang++
+          # GCC: its library for this sanitizer lets a program have an operator new of its own, as test_encoding has
+          # to count its allocations; the one of Clang does not.
           - sanitizer: thread
             flags: -fsanitize=thread
+            c: gcc
+            cxx: g++
             # The sanitizer has to see the locks of the core: it is compiled with it, standard library included,
             # which takes a nightly toolchain.
             nightly: nightly-2026-12-20
@@ -237,8 +243,11 @@ jobs:
       - name: Build and test
         env:
           FLAGS: ${{ matrix.flags }}
+          CC: ${{ matrix.c }}
+          CXX: ${{ matrix.cxx }}
+          TSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/thread-sanitizer.txt
         run: |
           cmake -S . -B build -DMICRORTI_WERROR=ON "-DMICRORTI_CORE_LIBRARY=${CORE-}" \
-            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_C_FLAGS=$FLAGS"
+            "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_C_FLAGS=$FLAGS"
           cmake --build build
           ctest --test-dir build --output-on-failure --parallel 2
