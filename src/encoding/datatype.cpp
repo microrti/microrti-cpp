@@ -2,6 +2,8 @@
 
 #include "encoding/datatype.h"
 
+#include <utility>
+
 #include <RTI/encoding/BasicDataElements.h>
 #include <RTI/encoding/HLAlogicalTime.h>
 #include <RTI/encoding/HLAlogicalTimeInterval.h>
@@ -19,51 +21,49 @@ namespace microrti
          {
             return dynamic_cast<Element const*>(&element) != nullptr;
          }
+
+         Constructed* implementationIn(DataElement const& element)
+         {
+            if (auto const* const record = dynamic_cast<HLAfixedRecord const*>(&element)) {
+               return implementationOf(*record);
+            }
+            if (auto const* const array = dynamic_cast<HLAvariableArray const*>(&element)) {
+               return implementationOf(*array);
+            }
+            if (auto const* const array = dynamic_cast<HLAfixedArray const*>(&element)) {
+               return implementationOf(*array);
+            }
+            if (auto const* const record = dynamic_cast<HLAvariantRecord const*>(&element)) {
+               return implementationOf(*record);
+            }
+            if (auto const* const record = dynamic_cast<HLAextendableVariantRecord const*>(&element)) {
+               return implementationOf(*record);
+            }
+            return nullptr;
+         }
       }
 
-      Constructed* constructedOf(DataElement const& element)
+      Described describe(DataElement const& element)
       {
-         if (auto const* const record = dynamic_cast<HLAfixedRecord const*>(&element)) {
-            return implementationOf(*record);
+         unsigned int const boundary = element.getOctetBoundary();
+         if (Constructed* const constructed = implementationIn(element)) {
+            LayoutPtr layout = constructed->layout();
+            if (layout->boundary() == boundary) {
+               return {constructed, std::move(layout)};
+            }
          }
-         if (auto const* const array = dynamic_cast<HLAvariableArray const*>(&element)) {
-            return implementationOf(*array);
-         }
-         if (auto const* const array = dynamic_cast<HLAfixedArray const*>(&element)) {
-            return implementationOf(*array);
-         }
-         if (auto const* const record = dynamic_cast<HLAvariantRecord const*>(&element)) {
-            return implementationOf(*record);
-         }
-         if (auto const* const record = dynamic_cast<HLAextendableVariantRecord const*>(&element)) {
-            return implementationOf(*record);
-         }
-         return nullptr;
-      }
-
-      Description describe(DataElement const& element)
-      {
-         Constructed const* const constructed = constructedOf(element);
-         return constructed == nullptr ? COMPLETE : constructed->description();
+         return {nullptr, Layout::value(boundary)};
       }
 
       void dropValue(DataElement& copy)
       {
-         if (Constructed* const constructed = constructedOf(copy)) {
+         if (Constructed* const constructed = implementationIn(copy)) {
             constructed->dropValues();
          } else if (is<HLAASCIIstring>(copy) || is<HLAunicodeString>(copy) || is<HLAopaqueData>(copy)
                     || is<HLAlogicalTime>(copy) || is<HLAlogicalTimeInterval>(copy)) {
             // Their encoding begins with a count: this one is empty. The others have a fixed size.
             copy.decodeFrom(Octets(COUNT_SIZE), 0);
          }
-      }
-
-      void refuseUnknownLayout(std::wstring const& what)
-      {
-         refuse(L"the octet boundary of " + what + L" is not known: an HLAvariantRecord there has no variants, "
-                L"as in the prototype T() of an array template; give it an element that has every variant of its "
-                L"datatype, or make the array from one: HLAvariableArray(prototype) or "
-                L"HLAfixedArray(prototype, length)");
       }
    }
 }

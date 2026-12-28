@@ -4,10 +4,11 @@
 // all the alternatives, then the alternative the discriminant selects, and nothing after it. The sender and
 // the receiver must therefore have the same alternatives. Without one for the discriminant, which
 // setDiscriminant must have declared (variants.h), the record is the discriminant alone, without padding.
+//
+// In an array another element may know an alternative this one does not (layout.h). It counts for the padding here,
+// and an element that holds its discriminant without it is refused.
 
 #include <RTI/encoding/HLAvariantRecord.h>
-
-#include <algorithm>
 
 #include <RTI/VariableLengthData.h>
 
@@ -23,14 +24,35 @@ namespace rti1516_2025
    public:
       explicit HLAvariantRecordImplementation(DataElement const& prototype) : variants(prototype) {}
 
-      Description description() const override
+      LayoutPtr layout() const override
       {
-         return variants.empty() ? LAYOUT_UNKNOWN : variants.description();
+         return Layout::variants(variants.discriminant().getOctetBoundary(), variants.layouts());
+      }
+
+      void learn(Constructed const& other) override
+      {
+         if (auto const* const record = dynamic_cast<HLAvariantRecordImplementation const*>(&other)) {
+            variants.learn(record->variants);
+         }
       }
 
       void dropValues() override
       {
          variants.dropValues();
+      }
+
+      // The alternative of a discriminant, null if it has none; refuses if its place is not known.
+      Slot const* placeable(Octets const& key, Layout const& layout) const
+      {
+         Slot const* const alternative = variants.find(key);
+         if (alternative == nullptr && layout.alternative(key) != nullptr) {
+            refuse(L"the discriminant has no variant in this HLAvariantRecord and has one in another element of the "
+                   L"array");
+         }
+         if (alternative != nullptr && !layout.known()) {
+            layout.refusePlace(L"a variant of the HLAvariantRecord");
+         }
+         return alternative;
       }
 
       Variants variants;
@@ -69,12 +91,14 @@ namespace rti1516_2025
    void HLAvariantRecord::encodeInto(std::vector<Octet>& buffer) const
    {
       Variants const& variants = _impl->variants;
-      DataElement const* const alternative = variants.selected();
+      LayoutPtr const layout = Handed::to(*_impl);
+      Octets const key = variants.selected();
+      Slot const* const alternative = _impl->placeable(key, *layout);
       Appending appending(buffer);
       appendPart(variants.discriminant(), buffer, appending.start());
       if (alternative != nullptr) {
-         pad(buffer, appending.start(), variants.knownBoundary());
-         appendPart(*alternative, buffer, appending.start());
+         pad(buffer, appending.start(), layout->alternativeBoundary());
+         appendPart(*alternative, variants.placed(key, *layout), buffer, appending.start());
       }
       appending.keep();
    }
@@ -90,16 +114,16 @@ namespace rti1516_2025
       Decoding const decoding;
       need(buffer.size(), index, 0);
       Variants& variants = _impl->variants;
+      LayoutPtr const layout = Handed::to(*_impl);
       Octets key;
       size_t at = variants.readDiscriminant(buffer, index, key);
       if (!variants.knows(key)) {
          refuse(L"a discriminant of an HLAvariantRecord that has no variant, and was not declared without one by "
                 L"setDiscriminant");
       }
-      DataElement* const alternative = variants.find(key);
-      if (alternative != nullptr) {
-         at = skip(buffer, index, at, variants.knownBoundary());
-         at = readPart(*alternative, buffer, index, at);
+      if (Slot const* const alternative = _impl->placeable(key, *layout)) {
+         at = skip(buffer, index, at, layout->alternativeBoundary());
+         at = readPart(*alternative, variants.placed(key, *layout), buffer, index, at);
       }
       variants.selectKey(key);
       return at;
@@ -108,14 +132,20 @@ namespace rti1516_2025
    size_t HLAvariantRecord::getEncodedLength() const
    {
       Variants const& variants = _impl->variants;
-      DataElement const* const alternative = variants.selected();
-      size_t const at = endOfPart(variants.discriminant(), 0);
-      return alternative == nullptr ? at : endOfPart(*alternative, at + paddingAt(at, variants.knownBoundary()));
+      LayoutPtr const layout = Handed::to(*_impl);
+      Octets const key = variants.selected();
+      Slot const* const alternative = _impl->placeable(key, *layout);
+      size_t at = endOfPart(variants.discriminant(), 0);
+      if (alternative != nullptr) {
+         at += paddingAt(at, layout->alternativeBoundary());
+         at = endOfPart(*alternative, variants.placed(key, *layout), at);
+      }
+      return at;
    }
 
    unsigned int HLAvariantRecord::getOctetBoundary() const
    {
-      return std::max(_impl->variants.discriminant().getOctetBoundary(), _impl->variants.boundary());
+      return _impl->layout()->boundary();
    }
 
    bool HLAvariantRecord::isSameTypeAs(DataElement const& inData) const

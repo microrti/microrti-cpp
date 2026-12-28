@@ -1,7 +1,8 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 //
 // Arrays whose prototype does not describe the datatype of the elements. The templates of the headers make their
-// prototype with T(), which for a variant record has no variants, and accept every element of the class T.
+// prototype with T(), which for a variant record has no variants, and accept every element of the class T. Elements
+// that leave some variants out are the subject of described_elements_test.cpp.
 
 #include <initializer_list>
 #include <memory>
@@ -66,7 +67,7 @@ namespace
       return refusal(action).find(L"HLAvariableArray(prototype)") != std::wstring::npos;
    }
 
-   // Refused wherever its octet boundary counts.
+   // Refused wherever its octet boundary counts: `element` has an encoding, and nothing tells its octet boundary.
    void checkNotPlaced(DataElement const& element)
    {
       HLAfixedRecord around = record(octet(7), element);
@@ -75,7 +76,10 @@ namespace
       CHECK(hex(buffer) == "01");
       CHECK(refusedForItsPrototype([&] { around.getEncodedLength(); }));
       CHECK(refusedForItsPrototype([&] { around.decode(data("07 00 00 00 00 00 00 00 00 00 00 00")); }));
-      CHECK(refusedForItsPrototype([&] { fixedArray(element, element).encode(); }));
+      CHECK(refusedForItsPrototype([&] { fixedArray(element, element, element).encode(); }));
+      // The only element of a fixed array begins where the array does, as the first field of a record.
+      CHECK(hex(fixedArray(element, element).encode()) == hex(element.encode()));
+      CHECK(hex(record(element, octet(7)).encode()) == hex(element.encode()) + (element.getEncodedLength() ? " 07" : "07"));
       CHECK(refusedForItsPrototype([&] { variableArray(element, element).getEncodedLength(); }));
 
       // The padding of a variant record is that of all its variants, also of one that is not selected.
@@ -109,8 +113,7 @@ TEST_CASE("the array of a template places variant records as 4.14.10 has it")
    CHECK(hex(record(octet(7), plain).encode()) == hex(record(octet(7), array).encode()));
 }
 
-TEST_CASE_TEMPLATE("an array takes the first element that has variants as its prototype", Record, Variant,
-                   Extendable)
+TEST_CASE_TEMPLATE("an array takes the variants of its first element", Record, Variant, Extendable)
 {
    Record first = wide<Record>(2);
    HLAvariableArrayT<Record> added;
@@ -146,7 +149,7 @@ TEST_CASE_TEMPLATE("an array takes the first element that has variants as its pr
    CHECK(as<HLAfloat64BE>(first.getVariant()).get() == 2.5);
 }
 
-TEST_CASE("an element with another octet boundary is refused, whether the prototype was given or taken")
+TEST_CASE("an element of another datatype is refused, whether the prototype has variants or took them")
 {
    Variants taken;
    taken.addElement(wide<Variant>(1));
@@ -159,16 +162,21 @@ TEST_CASE("an element with another octet boundary is refused, whether the protot
       CHECK(refusedForItsPrototype([&] { array->set(0, narrow()); }));
       CHECK(refusedForItsPrototype([&] { array->setElementPointer(0, &lent); }));
       CHECK(hex(array->encode()) == before);
+      // Also if it is the variant alone that differs, in an element of the same octet boundary.
+      Variant same = narrow();
+      same.addVariant(octet(2), float64(1.0));
+      CHECK(refusedForItsPrototype([&] { array->addElement(same); }));
+      CHECK(hex(array->encode()) == before);
       CHECK(array->getOctetBoundary() == 8);
    }
    HLAfixedArray fixed(wide<Variant>(1), 1);
    CHECK(refusedForItsPrototype([&] { fixed.set(0, narrow()); }));
    CHECK(refusedForItsPrototype([&] { fixed.setElementPointer(0, &lent); }));
 
-   // A prototype that has variants was given to say them: a first element does not replace it.
+   // What the prototype says counts as what the elements say.
    HLAvariableArray small(static_cast<DataElement const&>(narrow()));
    CHECK((refusal([&] { small.addElement(wide<Variant>(1)); }).find(
-             L"the element at index 0 has the octet boundary 8 and the elements of the array have 4") == 0));
+             L"the element at index 0 of an array is of another datatype than the prototype") == 0));
    small.addElement(narrow());
    CHECK(hex(small.encode()) == "00 00 00 01 01 00 00 00 00 00 00 05");
 }
@@ -179,7 +187,9 @@ TEST_CASE("an array of variant records nothing has described")
    // Alone and without elements it is its count, whatever the datatype is.
    CHECK(hex(array.encode()) == "00 00 00 00");
    CHECK(array.getEncodedLength() == 4);
-   for (char const* any : {"00 00 00 00", "00 00 00 01 03", "00 00 00 01 00 00 00 00 01 00 00 00 00 00 00 00"}) {
+   array.decode(data("00 00 00 00"));
+   CHECK(array.size() == 0);
+   for (std::string const any : {"00 00 00 01 03", "00 00 00 01 00 00 00 00 01 00 00 00 00 00 00 00"}) {
       CAPTURE(any);
       CHECK(refusedForItsPrototype([&] { array.decode(data(any)); }));
       CHECK(array.size() == 0);
@@ -303,21 +313,40 @@ TEST_CASE("an element of the caller that gets another octet boundary after it wa
    array.addElement(narrow()).addElementPointer(&lent);
    HLAfixedArrayT<Variant> fixed(1);
    fixed.setElementPointer(0, &lent);
-   std::string const before = hex(array.encode());
+   CHECK(hex(array.encode()) == "00 00 00 02 01 00 00 00 00 00 00 05 01 00 00 00 00 00 00 05");
+   // A variant more: it is one of the datatype, and the other element is placed by it too.
    lent.addVariant(octet(2), float64(1.0));
    lent.setDiscriminant(octet(1));
-   CHECK((refusal([&] { array.encode(); }).find(L"the element at index 1 has the octet boundary 8") == 0));
-   CHECK(refusedForItsPrototype([&] { array.getEncodedLength(); }));
-   CHECK(refusedForItsPrototype([&] { array.decode(data(before)); }));
-   CHECK(refusedForItsPrototype([&] { fixed.encode(); }));
+   std::string const five = "01 00 00 00 00 00 00 00 00 00 00 05";
+   std::string const wider = COUNT_2 + five + " 00 00 00 00 " + five;
+   CHECK(array.getOctetBoundary() == 8);
+   CHECK(array.getEncodedLength() == octets(wider).size());
+   CHECK(hex(array.encode()) == wider);
+   CHECK(hex(fixed.encode()) == five);
+   array.decode(data(wider));
+   CHECK(hex(array.encode()) == wider);
+
+   // The same class made for another datatype is refused, also if the array has nothing else.
+   Variant other;
+   Variants mixed;
+   mixed.addElement(narrow()).addElementPointer(&other);
+   HLAfixedArrayT<Variant> one(1);
+   one.set(0, narrow()).setElementPointer(0, &other);
+   other.addVariant(octet(1), float64(1.0));
+   CHECK((refusal([&] { mixed.encode(); }).find(L"the element at index 1 of an array is of another datatype") == 0));
+   CHECK(refusedForItsPrototype([&] { mixed.getEncodedLength(); }));
+   CHECK(refusedForItsPrototype([&] { mixed.decode(data("00 00 00 01 01 00 00 00 00 00 00 05")); }));
+   CHECK(refusedForItsPrototype([&] { one.encode(); }));
+   CHECK(refusedForItsPrototype([&] { one.getEncodedLength(); }));
+   CHECK(refusedForItsPrototype([&] { one.decode(data(ONE)); }));
 
    // The array has no octet boundary now, which also counts where the array is not encoded itself.
    HLAvariantRecord choice{octet(0)};
-   choice.addVariantPointer(octet(1), &array).addVariant(octet(2), octet(5));
+   choice.addVariantPointer(octet(1), &mixed).addVariant(octet(2), octet(5));
    CHECK(refusedForItsPrototype([&] { choice.encode(); }));
-   Variant other = narrow();
-   array.setElementPointer(1, &other);
-   CHECK(hex(array.encode()) == before);
+   Variant good = narrow();
+   mixed.setElementPointer(1, &good);
+   CHECK(hex(mixed.encode()) == "00 00 00 02 01 00 00 00 00 00 00 05 01 00 00 00 00 00 00 05");
    CHECK(hex(choice.setDiscriminant(octet(2)).encode()) == "02 00 00 00 05");
 }
 

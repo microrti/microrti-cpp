@@ -32,10 +32,16 @@ namespace microrti
          return key;
       }
 
-      DataElement* Variants::find(Octets const& key) const
+      Slot const* Variants::find(Octets const& key) const
       {
          Alternatives::const_iterator const found = _alternatives.find(key);
-         return found == _alternatives.end() ? nullptr : &found->second.element();
+         return found == _alternatives.end() ? nullptr : &found->second;
+      }
+
+      LayoutPtr Variants::placed(Octets const& key, Layout const& layout) const
+      {
+         LayoutPtr const said = layout.alternative(key);
+         return said != nullptr ? said : find(key)->layout();
       }
 
       bool Variants::knows(Octets const& key) const
@@ -75,11 +81,11 @@ namespace microrti
          if (found == _alternatives.end()) {
             refuse(L"the discriminant has no variant");
          }
-         if (!found->second.element().isSameTypeAs(value)) {
+         if (!found->second.accepts(value)) {
             refuse(L"the value does not have the datatype of the variant of the discriminant");
          }
          if (lent != nullptr) {
-            found->second.refer(lent);
+            found->second.refer(lent, found->second.layout());
          } else {
             found->second.set(value);
          }
@@ -106,21 +112,21 @@ namespace microrti
          selectKey(key);
       }
 
-      DataElement* Variants::selected() const
+      Octets Variants::selected() const
       {
          if (!_selected) {
             refuse(L"no discriminant has been given to the variant record");
          }
-         return find(keyOf(*_discriminant));
+         return keyOf(*_discriminant);
       }
 
       DataElement const& Variants::variant() const
       {
-         DataElement const* const alternative = selected();
+         Slot const* const alternative = find(selected());
          if (alternative == nullptr) {
             refuse(L"the discriminant has no variant");
          }
-         return *alternative;
+         return alternative->element();
       }
 
       bool Variants::hasVariantType(DataElement const& discriminant, DataElement const& value) const
@@ -128,34 +134,35 @@ namespace microrti
          if (!hasDiscriminantType(discriminant)) {
             return false;
          }
-         DataElement const* const alternative = find(keyOf(discriminant));
-         return alternative != nullptr && alternative->isSameTypeAs(value);
+         Slot const* const alternative = find(keyOf(discriminant));
+         return alternative != nullptr && alternative->element().isSameTypeAs(value);
       }
 
-      unsigned int Variants::boundary() const
+      Layout::Alternatives Variants::layouts() const
       {
-         unsigned int boundary = 1;
+         Layout::Alternatives layouts;
          for (Alternatives::value_type const& alternative : _alternatives) {
-            boundary = std::max(boundary, alternative.second.element().getOctetBoundary());
+            layouts.emplace(alternative.first, alternative.second.layout());
          }
-         return boundary;
+         for (Octets const& key : _declared) {
+            layouts.emplace(key, nullptr);
+         }
+         return layouts;
       }
 
-      unsigned int Variants::knownBoundary() const
+      void Variants::learn(Variants const& other)
       {
-         if (description() == LAYOUT_UNKNOWN) {
-            refuseUnknownLayout(L"a variant of the HLAvariantRecord");
+         for (Alternatives::value_type const& alternative : other._alternatives) {
+            Alternatives::iterator const found = _alternatives.find(alternative.first);
+            if (found != _alternatives.end()) {
+               found->second.learn(alternative.second);
+            } else {
+               Slot copy(alternative.second);
+               dropValue(copy.element());
+               _alternatives.insert(std::make_pair(alternative.first, std::move(copy)));
+            }
          }
-         return boundary();
-      }
-
-      Description Variants::description() const
-      {
-         Description least = COMPLETE;
-         for (Alternatives::value_type const& alternative : _alternatives) {
-            least = std::min(least, alternative.second.description());
-         }
-         return least;
+         _declared.insert(other._declared.begin(), other._declared.end());
       }
 
       void Variants::dropValues()

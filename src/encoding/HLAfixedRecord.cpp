@@ -3,11 +3,12 @@
 // HLAfixedRecord (IEEE 1516.2-2025, 4.14.10.1): the fields in order, each at its octet boundary, nothing
 // after the last one. A record without fields has no octets, and the octet boundary 1.
 //
-// A field whose octet boundary is not known (datatype.h) is refused, both ways: the record cannot place it.
+// A field whose octet boundary is not known (layout.h) can only be the first, which begins where the record does.
 
 #include <RTI/encoding/HLAfixedRecord.h>
 
 #include <algorithm>
+#include <utility>
 
 #include <RTI/VariableLengthData.h>
 
@@ -19,24 +20,38 @@ using namespace microrti::internal;
 
 namespace rti1516_2025
 {
-   namespace
-   {
-      DataElement& placeableField(Slot const& field)
-      {
-         return placeable(field, L"a field of the HLAfixedRecord");
-      }
-   }
-
    class HLAfixedRecordImplementation : public Constructed
    {
    public:
-      Description description() const override
+      LayoutPtr layout() const override
       {
-         Description least = COMPLETE;
+         Layout::Parts parts;
+         parts.reserve(fields.size());
          for (Slot const& field : fields) {
-            least = std::min(least, field.description());
+            parts.push_back(field.layout());
          }
-         return least;
+         return Layout::parts(1, std::move(parts));
+      }
+
+      void learn(Constructed const& other) override
+      {
+         auto const* const record = dynamic_cast<HLAfixedRecordImplementation const*>(&other);
+         for (size_t i = 0; record != nullptr && i < std::min(fields.size(), record->fields.size()); ++i) {
+            fields[i].learn(record->fields[i]);
+         }
+      }
+
+      // How to place a field, by the layout of the record.
+      LayoutPtr placed(size_t index, LayoutPtr const& layout) const
+      {
+         LayoutPtr field = layout->part(index);
+         if (field == nullptr) {
+            field = fields[index].layout();
+         }
+         if (index > 0 && !field->known()) {
+            field->refusePlace(L"a field of the HLAfixedRecord");
+         }
+         return field;
       }
 
       void dropValues() override
@@ -50,7 +65,7 @@ namespace rti1516_2025
       Slot& slotFor(size_t index, DataElement const& value)
       {
          Slot& slot = fields[checkedIndex(fields, index)];
-         if (!slot.element().isSameTypeAs(value)) {
+         if (!slot.accepts(value)) {
             refuse(L"the element does not have the datatype of the field at index " + std::to_wstring(index));
          }
          return slot;
@@ -88,9 +103,10 @@ namespace rti1516_2025
 
    void HLAfixedRecord::encodeInto(std::vector<Octet>& buffer) const
    {
+      LayoutPtr const layout = Handed::to(*_impl);
       Appending appending(buffer);
-      for (Slot const& field : _impl->fields) {
-         appendPart(placeableField(field), buffer, appending.start());
+      for (size_t i = 0; i < _impl->fields.size(); ++i) {
+         appendPart(_impl->fields[i], _impl->placed(i, layout), buffer, appending.start());
       }
       appending.keep();
    }
@@ -105,29 +121,27 @@ namespace rti1516_2025
    {
       Decoding const decoding;
       need(buffer.size(), index, 0);
+      LayoutPtr const layout = Handed::to(*_impl);
       size_t at = index;
-      for (Slot const& field : _impl->fields) {
-         at = readPart(placeableField(field), buffer, index, at);
+      for (size_t i = 0; i < _impl->fields.size(); ++i) {
+         at = readPart(_impl->fields[i], _impl->placed(i, layout), buffer, index, at);
       }
       return at;
    }
 
    size_t HLAfixedRecord::getEncodedLength() const
    {
+      LayoutPtr const layout = Handed::to(*_impl);
       size_t at = 0;
-      for (Slot const& field : _impl->fields) {
-         at = endOfPart(placeableField(field), at);
+      for (size_t i = 0; i < _impl->fields.size(); ++i) {
+         at = endOfPart(_impl->fields[i], _impl->placed(i, layout), at);
       }
       return at;
    }
 
    unsigned int HLAfixedRecord::getOctetBoundary() const
    {
-      unsigned int boundary = 1;
-      for (Slot const& field : _impl->fields) {
-         boundary = std::max(boundary, field.element().getOctetBoundary());
-      }
-      return boundary;
+      return _impl->layout()->boundary();
    }
 
    bool HLAfixedRecord::isSameTypeAs(DataElement const& inData) const
@@ -177,7 +191,8 @@ namespace rti1516_2025
       if (dataElement == nullptr) {
          refuse(L"a null pointer to an element");
       }
-      _impl->slotFor(index, *dataElement).refer(dataElement);
+      Slot& slot = _impl->slotFor(index, *dataElement);
+      slot.refer(dataElement, slot.layout());
       return *this;
    }
 
