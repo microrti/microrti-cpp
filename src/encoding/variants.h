@@ -93,6 +93,7 @@ namespace microrti
 
          std::unique_ptr<DataElement> const _discriminant;
          Alternatives _alternatives;
+         // The discriminants select was given. One that has an alternative, now or later, is known by it.
          std::set<Octets> _declared;
          bool _selected;
       };

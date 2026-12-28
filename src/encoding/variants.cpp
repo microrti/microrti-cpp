@@ -55,7 +55,6 @@ namespace microrti
          if (!_alternatives.insert(std::make_pair(key, std::move(alternative))).second) {
             refuse(L"the discriminant already has a variant");
          }
-         _declared.erase(key);
          selectKey(key);
       }
 
@@ -103,9 +102,7 @@ namespace microrti
       void Variants::select(DataElement const& discriminant)
       {
          Octets const key = keyOf(discriminant);
-         if (!knows(key)) {
-            _declared.insert(key);
-         }
+         _declared.insert(key);
          selectKey(key);
       }
 
