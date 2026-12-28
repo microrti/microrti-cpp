@@ -8,4 +8,5 @@ microrti_add_part(time
    HLAinteger64TimeFactory.cpp
    LogicalTime.cpp
    arithmetic.cpp
+   authorization.cpp
    octets.cpp)

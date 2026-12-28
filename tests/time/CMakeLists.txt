@@ -1,4 +1,5 @@
 microrti_add_part_test(test_time PARTS foundation time SOURCES
+   authorization_test.cpp
    common_test.cpp
    float64_test.cpp
    integer64_test.cpp
