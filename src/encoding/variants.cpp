@@ -138,6 +138,15 @@ namespace microrti
          return alternative != nullptr && alternative->element().isSameTypeAs(value);
       }
 
+      unsigned int Variants::boundary() const
+      {
+         unsigned int boundary = 1;
+         for (Alternatives::value_type const& alternative : _alternatives) {
+            boundary = std::max(boundary, alternative.second.layout()->boundary());
+         }
+         return boundary;
+      }
+
       Layout::Alternatives Variants::layouts() const
       {
          Layout::Alternatives layouts;

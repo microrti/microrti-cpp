@@ -84,6 +84,7 @@ namespace microrti
                   Slot copy(value);
                   match(copy, index);
                   if (slot.owned()) {
+                     learn(slot);
                      slot = std::move(copy);
                   } else {
                      slot.write(copy);
@@ -95,7 +96,7 @@ namespace microrti
             {
                Slot& slot = _slots[checkedIndex(_slots, index)];
                match(Slot(lent), index);
-               // What the one that goes was given since the array got it.
+               // The one that goes may have been given variants since the array got it.
                learn(slot);
                slot.refer(lent, LayoutPtr());
             }
@@ -131,12 +132,13 @@ namespace microrti
             {
                LayoutPtr const element = placed(layout, count);
                learnAll();
+               LayoutPtr const known = _prototype.layout();
                for (std::size_t i = 0; i < count; ++i) {
                   if (i == _slots.size()) {
                      _slots.push_back(_prototype);
-                  } else if (_slots[i].owned()) {
+                  } else if (_slots[i].owned() && united(_slots[i].layout(), known) != _slots[i].layout()) {
                      // Such as the T() of a fixed array nothing was set in: it could not take the value.
-                     _slots[i].learn(_prototype);
+                     _slots[i] = Slot(_prototype);
                   }
                   std::size_t const end = readPart(_slots[i], element, buffer, start, at);
                   Decoding::countElement(end - at);
@@ -206,7 +208,7 @@ namespace microrti
                }
                // Without a count in front of it, the first element begins where the array does.
                std::size_t const anywhere = _own == COUNT_SIZE ? 0 : 1;
-               if ((count > 0 && element->contradicts()) || (count > anywhere && !element->known())) {
+               if (count > anywhere ? !element->known() : count > 0 && element->isContradiction()) {
                   element->refusePlace(L"the elements of the array");
                }
                return element;

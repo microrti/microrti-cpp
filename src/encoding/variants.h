@@ -65,6 +65,9 @@ namespace microrti
          // True if `discriminant` has an alternative of the datatype of `value`.
          bool hasVariantType(DataElement const& discriminant, DataElement const& value) const;
 
+         // The largest octet boundary of all the alternatives, 1 without any.
+         unsigned int boundary() const;
+
          // What every alternative says of its datatype, and the discriminants declared without one.
          Layout::Alternatives layouts() const;
 

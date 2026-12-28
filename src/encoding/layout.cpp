@@ -15,8 +15,8 @@ namespace microrti
       {
          thread_local Handed const* handed = nullptr;
 
-         wchar_t const* const WAY_OUT = L"make the array from an element that has every variant of the datatype, with "
-            L"HLAvariableArray(prototype) or HLAfixedArray(prototype, length)";
+         wchar_t const* const WAY_OUT = L"make the array from an element that has every variant of the datatype, "
+            L"with HLAvariableArray(prototype) or HLAfixedArray(prototype, length)";
       }
 
       Layout::Layout(Kind kind, unsigned int own, Parts parts, Alternatives alternatives, std::size_t index)
@@ -58,11 +58,12 @@ namespace microrti
 
       LayoutPtr Layout::value(unsigned int boundary)
       {
-         // Never deleted: elements may be encoded until the process ends.
+         // Never deleted, elements may be encoded until the process ends; so the pointers own nothing, and to copy
+         // one counts nothing.
          static LayoutPtr const* const usual = [] {
             LayoutPtr* const made = new LayoutPtr[9];
             for (unsigned int i = 1; i < 9; ++i) {
-               made[i].reset(new Layout(VALUE, i, Parts(), Alternatives()));
+               made[i] = LayoutPtr(LayoutPtr(), new Layout(VALUE, i, Parts(), Alternatives()));
             }
             return made;
          }();
@@ -111,18 +112,46 @@ namespace microrti
       void Layout::refusePlace(std::wstring const& what) const
       {
          if (_problem->_kind == CONTRADICTION) {
-            refuse(L"the element at index " + std::to_wstring(_problem->_index) + L" of an array is of another datatype "
-                   L"than the prototype or the elements before it: they give a variant, or another part, different octet "
-                   L"boundaries; " + WAY_OUT);
+            refuse(L"the element at index " + std::to_wstring(_problem->_index) + L" of an array is of another "
+                   L"datatype than the prototype or the elements before it: they give a variant, or another part, "
+                   L"different octet boundaries; " + WAY_OUT);
          }
          refuse(L"the octet boundary of " + what + L" is not known: an HLAvariantRecord there has no variants, as in "
-                L"the prototype T() of an array template; give it an element that has every variant of its datatype, or "
-                + WAY_OUT);
+                L"the prototype T() of an array template; give it an element that has every variant of its datatype, "
+                L"or " + WAY_OUT);
+      }
+
+      bool Layout::resembles(Layout const& other) const
+      {
+         return _kind == other._kind && _own == other._own && _parts.size() == other._parts.size();
+      }
+
+      bool Layout::holds(Layout const& other) const
+      {
+         if (this == &other) {
+            return true;
+         }
+         if (_kind == CONTRADICTION || !resembles(other)) {
+            return false;
+         }
+         for (std::size_t i = 0; i < _parts.size(); ++i) {
+            if (!_parts[i]->holds(*other._parts[i])) {
+               return false;
+            }
+         }
+         for (Alternatives::value_type const& theirs : other._alternatives) {
+            Alternatives::const_iterator const ours = _alternatives.find(theirs.first);
+            if (ours == _alternatives.end()
+                || (theirs.second != nullptr && (ours->second == nullptr || !ours->second->holds(*theirs.second)))) {
+               return false;
+            }
+         }
+         return true;
       }
 
       LayoutPtr united(LayoutPtr const& left, LayoutPtr const& right)
       {
-         if (left == right || left->_kind == Layout::CONTRADICTION) {
+         if (left->_kind == Layout::CONTRADICTION || left->holds(*right)) {
             return left;
          }
          if (right->_kind == Layout::CONTRADICTION) {
@@ -131,39 +160,36 @@ namespace microrti
          if (left->_kind == Layout::VALUE || right->_kind == Layout::VALUE) {
             return left->_boundary != right->_boundary ? LayoutPtr() : left->_kind == Layout::VALUE ? right : left;
          }
-         if (left->_kind != right->_kind || left->_own != right->_own || left->_parts.size() != right->_parts.size()) {
+         if (!left->resembles(*right)) {
             return LayoutPtr();
          }
-         bool more = false;
          Layout::Parts parts = left->_parts;
          for (std::size_t i = 0; i < parts.size(); ++i) {
             LayoutPtr both = united(parts[i], right->_parts[i]);
             if (both == nullptr) {
                return both;
             }
-            more = more || both != parts[i];
             parts[i] = std::move(both);
          }
          Layout::Alternatives alternatives = left->_alternatives;
          for (Layout::Alternatives::value_type const& theirs : right->_alternatives) {
             LayoutPtr& ours = alternatives[theirs.first];
-            if (ours == nullptr || theirs.second == nullptr) {
-               // The one that has the alternative knows; an element that holds the discriminant without it is refused.
-               more = more || theirs.second != nullptr || alternatives.size() > left->_alternatives.size();
-               ours = ours == nullptr ? theirs.second : ours;
-            } else {
+            // The one that has the alternative knows; an element that holds the discriminant without it is refused.
+            if (ours == nullptr) {
+               ours = theirs.second;
+            } else if (theirs.second != nullptr) {
                LayoutPtr both = united(ours, theirs.second);
                if (both == nullptr) {
                   return both;
                }
-               more = more || both != ours;
                ours = std::move(both);
             }
          }
-         return more ? LayoutPtr(new Layout(left->_kind, left->_own, std::move(parts), std::move(alternatives))) : left;
+         return LayoutPtr(new Layout(left->_kind, left->_own, std::move(parts), std::move(alternatives)));
       }
 
-      Handed::Handed(Constructed const* part, LayoutPtr const& layout) : _part(part), _layout(layout), _outer(handed)
+      Handed::Handed(Constructed const* part, LayoutPtr const& layout)
+         : _part(part), _layout(layout), _outer(part == nullptr ? nullptr : handed)
       {
          if (part != nullptr) {
             handed = this;
@@ -172,7 +198,9 @@ namespace microrti
 
       Handed::~Handed()
       {
-         handed = _outer;
+         if (_part != nullptr) {
+            handed = _outer;
+         }
       }
 
       LayoutPtr Handed::to(Constructed const& element)

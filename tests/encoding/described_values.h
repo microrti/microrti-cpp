@@ -1,7 +1,7 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 //
-// Datatypes and values drawn at random: their octets by an encoder of its own, written from IEEE 1516.2-2025, 4.14.10,
-// which knows the whole datatype, and the elements of the library that hold them, which may describe less.
+// Datatypes and values drawn at random: their octets by an encoder of its own, written from IEEE 1516.2-2025,
+// 4.14.10, which knows the whole datatype, and the elements of the library that hold them, which may describe less.
 #pragma once
 
 #include <functional>
@@ -75,9 +75,9 @@ namespace encoding_tests
       // True if the last element may miss a description that nothing replaces.
       bool undescribed() const { return _undescribed; }
 
-      // True if a part of the last element is of the caller and may not have every variant: the library does not add
-      // them to it, so it cannot take any value.
-      bool partialOfTheCaller() const { return _partialOfTheCaller; }
+      // True if a part of the last element may not have every variant and is not in an array that adds them: it is of
+      // the caller, or was put in the place of a field. It does not take any value.
+      bool partial() const { return _partial; }
 
    private:
       // What an element says of its datatype.
@@ -102,7 +102,7 @@ namespace encoding_tests
       // The parts are of the caller, whose variant records may get their variants when all is made.
       bool _byAddress;
       bool _undescribed;
-      bool _partialOfTheCaller;
+      bool _partial;
       std::vector<Element> _kept;
       std::vector<std::function<void()>> _later;
    };

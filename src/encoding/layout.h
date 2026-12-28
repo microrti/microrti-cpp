@@ -70,7 +70,13 @@ namespace microrti
             return _problem == nullptr;
          }
 
-         // True if elements of an array, here or in a part, are not of one datatype.
+         // True if this is of elements that are not of one datatype.
+         bool isContradiction() const
+         {
+            return _kind == CONTRADICTION;
+         }
+
+         // The same for this or any part of it.
          bool contradicts() const
          {
             return _contradicts;
@@ -90,6 +96,12 @@ namespace microrti
          };
 
          Layout(Kind kind, unsigned int own, Parts parts, Alternatives alternatives, std::size_t index = 0);
+
+         // True if `other` is the same but for what the parts say.
+         bool resembles(Layout const& other) const;
+
+         // True if `other`, of the same datatype, says nothing that this does not.
+         bool holds(Layout const& other) const;
 
          friend LayoutPtr united(LayoutPtr const& left, LayoutPtr const& right);
 
@@ -116,7 +128,7 @@ namespace microrti
       class Handed
       {
       public:
-         // Nothing is handed to a null part, one that is not a constructed element.
+         // Nothing is handed to a null part, one that is not a constructed element. `layout` must outlive this.
          Handed(Constructed const* part, LayoutPtr const& layout);
          ~Handed();
          Handed(Handed const&) = delete;
@@ -127,7 +139,7 @@ namespace microrti
 
       private:
          Constructed const* const _part;
-         LayoutPtr const _layout;
+         LayoutPtr const& _layout;
          Handed const* const _outer;
       };
    }

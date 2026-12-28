@@ -10,6 +10,8 @@
 
 #include <RTI/encoding/HLAvariantRecord.h>
 
+#include <algorithm>
+
 #include <RTI/VariableLengthData.h>
 
 #include "encoding/variants.h"
@@ -46,8 +48,8 @@ namespace rti1516_2025
       {
          Slot const* const alternative = variants.find(key);
          if (alternative == nullptr && layout.alternative(key) != nullptr) {
-            refuse(L"the discriminant has no variant in this HLAvariantRecord and has one in another element of the "
-                   L"array");
+            refuse(L"the discriminant has no variant in this HLAvariantRecord and has one in another of the same "
+                   L"datatype");
          }
          if (alternative != nullptr && !layout.known()) {
             layout.refusePlace(L"a variant of the HLAvariantRecord");
@@ -145,7 +147,7 @@ namespace rti1516_2025
 
    unsigned int HLAvariantRecord::getOctetBoundary() const
    {
-      return _impl->layout()->boundary();
+      return std::max(_impl->variants.discriminant().getOctetBoundary(), _impl->variants.boundary());
    }
 
    bool HLAvariantRecord::isSameTypeAs(DataElement const& inData) const

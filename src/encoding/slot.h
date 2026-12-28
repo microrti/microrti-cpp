@@ -20,7 +20,8 @@ namespace microrti
       class Slot
       {
       public:
-         explicit Slot(DataElement const& value) : _own(copyOf(value)), _at(_own.get()), _constructed(nullptr), _said()
+         explicit Slot(DataElement const& value)
+            : _own(copyOf(value)), _at(_own.get()), _constructed(nullptr), _said()
          {
             Described described = describe(*_at);
             _constructed = described.constructed;
@@ -57,11 +58,11 @@ namespace microrti
             return _constructed;
          }
 
-         // What is known of the datatype: a copy does not change, and the caller may give its own element variants at
-         // any time.
+         // What is known of the datatype: by the element, and by those that were here before it. A copy does not
+         // change, and the caller may give its own element variants at any time.
          LayoutPtr layout() const
          {
-            return owned() ? _said : withWhatWasSaid();
+            return owned() ? _said : withHint(saidByElement(), _said);
          }
 
          // False if `value` is of another datatype than the element that is here. The isSameTypeAs of the templates
@@ -72,15 +73,15 @@ namespace microrti
          }
 
          // Replaces the copy by a copy of `value`, or writes `value` into the element of the caller, as the
-         // headers of the arrays say; those of the records do not say it, and it is the same there. The copy also
-         // takes the variants of the one it replaces, for `value` may leave them out.
+         // headers of the arrays say; those of the records do not say it, and it is the same there. What was known
+         // of the datatype stays known, for `value` may leave it out.
          void set(DataElement const& value)
          {
             if (_at != &value) {
                // Made before the present one goes: `value` may be a part of it.
                Slot copy(value);
                if (owned()) {
-                  copy.learn(*this);
+                  copy._said = withHint(copy._said, _said);
                   *this = std::move(copy);
                } else {
                   write(copy);
@@ -120,26 +121,34 @@ namespace microrti
             }
          }
 
-         // Gives the element the variants that another has. What contradicts it is left aside.
+         // Gives the element the variants that another has, without their values. What contradicts it is left aside.
+         // For a prototype: another element would then have a value nobody gave it.
          void learn(Slot const& other)
          {
+            if (_constructed == nullptr || other._constructed == nullptr) {
+               return;
+            }
             LayoutPtr const known = layout();
-            LayoutPtr const both = united(known, other.layout());
-            if (_constructed != nullptr && other._constructed != nullptr && both != known) {
+            if (united(known, other.layout()) != known) {
                _constructed->learn(*other._constructed);
                if (owned()) {
                   // The other place may know more than the element that is there.
-                  _said = both != nullptr && !both->contradicts() ? both : withWhatWasSaid();
+                  _said = withHint(withHint(saidByElement(), _said), other.layout());
                }
             }
          }
 
       private:
-         LayoutPtr withWhatWasSaid() const
+         LayoutPtr saidByElement() const
          {
-            LayoutPtr now = _constructed != nullptr ? _constructed->layout() : Layout::value(_at->getOctetBoundary());
-            LayoutPtr both = _said == nullptr ? now : united(now, _said);
-            return both == nullptr ? now : both;
+            return _constructed != nullptr ? _constructed->layout() : Layout::value(_at->getOctetBoundary());
+         }
+
+         // `hint`, which may be null, is left aside if it contradicts what is said, or itself.
+         static LayoutPtr withHint(LayoutPtr const& said, LayoutPtr const& hint)
+         {
+            LayoutPtr const both = hint == nullptr || hint->contradicts() ? said : united(said, hint);
+            return both == nullptr ? said : both;
          }
 
          std::unique_ptr<DataElement> _own;

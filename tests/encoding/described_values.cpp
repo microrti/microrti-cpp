@@ -146,7 +146,7 @@ namespace encoding_tests
         _leavesOut(false),
         _byAddress(false),
         _undescribed(false),
-        _partialOfTheCaller(false),
+        _partial(false),
         _kept(),
         _later()
    {
@@ -183,7 +183,8 @@ namespace encoding_tests
          for (unsigned int key = 1 + below(3); key > 0; --key) {
             // One has data: the API cannot tell a datatype of which no enumerator has any from one nobody described.
             bool const none = key > 1 && below(4) == 0;
-            type.alternatives[static_cast<int>(key)] = none ? nullptr : std::make_shared<Type const>(typeOf(depth - 1));
+            type.alternatives[static_cast<int>(key)] =
+               none ? nullptr : std::make_shared<Type const>(typeOf(depth - 1));
          }
          break;
       case FIXED: type.size = below(4); type.parts.push_back(typeOf(depth - 1)); break;
@@ -205,7 +206,8 @@ namespace encoding_tests
          break;
       case VARIANT:
       case EXTENDABLE: {
-         auto const chosen = std::next(type.alternatives.begin(), below(static_cast<unsigned int>(type.alternatives.size())));
+         unsigned int const known = static_cast<unsigned int>(type.alternatives.size());
+         auto const chosen = std::next(type.alternatives.begin(), below(known));
          value.number = static_cast<std::uint64_t>(chosen->first);
          if (chosen->second) {
             value.parts.push_back(this->value(*chosen->second));
@@ -239,7 +241,7 @@ namespace encoding_tests
    Element DescribedValues::element(Type const& type, Value const& value)
    {
       _undescribed = false;
-      _partialOfTheCaller = false;
+      _partial = false;
       _byAddress = below(3) == 0;
       // The library may have refused the last element before it was whole.
       _later.clear();
@@ -265,8 +267,9 @@ namespace encoding_tests
       case TEXT: return HLAunicodeString(value.text).clone();
       case RECORD: return fieldsOf(type, value, says);
       case VARIANT:
-         return type.discriminant == OCTET ? variantsOf<HLAvariantRecordT<HLAoctet>, HLAoctet>(type, value, says)
-                                           : variantsOf<HLAvariantRecordT<HLAinteger32BE>, HLAinteger32BE>(type, value, says);
+         return type.discriminant == OCTET
+            ? variantsOf<HLAvariantRecordT<HLAoctet>, HLAoctet>(type, value, says)
+            : variantsOf<HLAvariantRecordT<HLAinteger32BE>, HLAinteger32BE>(type, value, says);
       case EXTENDABLE:
          return type.discriminant == OCTET
             ? variantsOf<HLAextendableVariantRecordT<HLAoctet>, HLAoctet>(type, value, says)
@@ -283,6 +286,7 @@ namespace encoding_tests
          bool const replaced = says == ALL && _leavesOut && below(3) == 0;
          if (replaced) {
             record->appendElement(*prototype(type.parts[i], ALL));
+            _partial = true;
          }
          Element field = made(type.parts[i], value.parts[i], replaced ? WHAT_IT_HOLDS : says);
          if (!_byAddress) {
@@ -298,19 +302,21 @@ namespace encoding_tests
    template <class Record, class Discriminant>
    Element DescribedValues::variantsOf(Type const& type, Value const& value, Says says)
    {
+      typedef typename std::decay<decltype(Discriminant().get())>::type Number;
       std::unique_ptr<Record> made(new Record());
       Record* const record = made.get();
       if (says == NOTHING) {
          return std::move(made);
       }
       std::vector<std::function<void()>> actions;
-      _partialOfTheCaller = _partialOfTheCaller || (says != ALL && _byAddress);
+      _partial = _partial || (says != ALL && _byAddress);
       for (auto const& alternative : type.alternatives) {
-         Discriminant const key(static_cast<typename std::decay<decltype(Discriminant().get())>::type>(alternative.first));
+         Discriminant const key(static_cast<Number>(alternative.first));
          bool const held = alternative.first == static_cast<int>(value.number);
          bool const given = says == ALL || held;
          if (alternative.second && given) {
-            Element variant = this->made(*alternative.second, held ? value.parts[0] : this->value(*alternative.second), says);
+            Value const of = held ? value.parts[0] : this->value(*alternative.second);
+            Element variant = this->made(*alternative.second, of, says);
             if (_byAddress) {
                DataElement* const pointer = kept(std::move(variant));
                actions.push_back([=] { record->addVariantPointer(key, pointer); });
@@ -322,7 +328,7 @@ namespace encoding_tests
             actions.push_back([=] { record->setDiscriminant(key); });
          }
       }
-      Discriminant const selected(static_cast<typename std::decay<decltype(Discriminant().get())>::type>(value.number));
+      Discriminant const selected(static_cast<Number>(value.number));
       actions.push_back([=] { record->setDiscriminant(selected); });
       if (_byAddress && below(2) == 0) {
          _later.insert(_later.end(), actions.begin(), actions.end());
@@ -351,7 +357,7 @@ namespace encoding_tests
    {
       Type const& part = type.parts[0];
       std::size_t const size = value.parts.size();
-      _partialOfTheCaller = _partialOfTheCaller || (says != ALL && _byAddress);
+      _partial = _partial || (says != ALL && _byAddress);
       // Who says all: the prototype, or one of the elements drawn at random. If none does, somebody else must.
       Says ofPrototype = ALL;
       std::size_t all = size;
@@ -371,7 +377,8 @@ namespace encoding_tests
       for (std::size_t i = 0; i < size; ++i) {
          // What the one that says all left out inside, the others would not say, and nobody could see it.
          _leavesOut = leavesOut && size == 1 && says == ALL;
-         Says const each = says == ALL && !leavesOut ? ALL : i == all ? ALL : says == NOTHING ? NOTHING : WHAT_IT_HOLDS;
+         bool const saysAll = i == all || (says == ALL && !leavesOut);
+         Says const each = saysAll ? ALL : says == NOTHING ? NOTHING : WHAT_IT_HOLDS;
          elements.push_back(made(part, value.parts[i], each));
       }
       _leavesOut = leavesOut;

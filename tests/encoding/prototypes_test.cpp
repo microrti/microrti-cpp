@@ -79,7 +79,8 @@ namespace
       CHECK(refusedForItsPrototype([&] { fixedArray(element, element, element).encode(); }));
       // The only element of a fixed array begins where the array does, as the first field of a record.
       CHECK(hex(fixedArray(element, element).encode()) == hex(element.encode()));
-      CHECK(hex(record(element, octet(7)).encode()) == hex(element.encode()) + (element.getEncodedLength() ? " 07" : "07"));
+      CHECK(hex(record(element, octet(7)).encode())
+            == hex(element.encode()) + (element.getEncodedLength() == 0 ? "07" : " 07"));
       CHECK(refusedForItsPrototype([&] { variableArray(element, element).getEncodedLength(); }));
 
       // The padding of a variant record is that of all its variants, also of one that is not selected.

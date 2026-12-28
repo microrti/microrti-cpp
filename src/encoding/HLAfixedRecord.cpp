@@ -141,7 +141,11 @@ namespace rti1516_2025
 
    unsigned int HLAfixedRecord::getOctetBoundary() const
    {
-      return _impl->layout()->boundary();
+      unsigned int boundary = 1;
+      for (Slot const& field : _impl->fields) {
+         boundary = std::max(boundary, field.layout()->boundary());
+      }
+      return boundary;
    }
 
    bool HLAfixedRecord::isSameTypeAs(DataElement const& inData) const

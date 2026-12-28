@@ -84,6 +84,9 @@ namespace
       "00 00 00 01 00 00 00 00 00 00 00 02 00 61 00 62 00 00 00 02 00 00 00 00 3f f8 00 00 00 00 00 00 09";
    std::string const NO_READING = "07" + PADDING_7 + "00 00 00 00 09";
 
+   std::wstring const NO_VARIANT_HERE =
+      L"the discriminant has no variant in this HLAvariantRecord and has one in another of the same datatype";
+
    template <class Action> std::wstring refusal(Action action)
    {
       try {
@@ -128,7 +131,8 @@ namespace
    // Of an element whose description contradicts that of the array.
    bool ofAnotherDatatype(std::wstring const& message, int index)
    {
-      return message.find(L"the element at index " + std::to_wstring(index) + L" of an array is of another datatype") == 0;
+      std::wstring const element = L"the element at index " + std::to_wstring(index);
+      return message.find(element + L" of an array is of another datatype") == 0;
    }
 
    void checkEncodes(DataElement const& element, std::string const& expected)
@@ -166,7 +170,8 @@ TEST_CASE("one description serves every element of an array")
 
    HLAvariableArray one(complete);
    one.addElement(textAlone(L"ab"));
-   checkEncodes(framed(one), "07" + PADDING_7 + "00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 02 00 61 00 62 09");
+   checkEncodes(framed(one),
+                "07" + PADDING_7 + "00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 02 00 61 00 62 09");
    HLAvariableArray nothing(complete);
    nothing.addElement(declared(NOTHING)).addElement(declared(NOTHING));
    checkEncodes(framed(nothing), "07" + PADDING_7 + "00 00 00 02 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 03 09");
@@ -199,7 +204,8 @@ TEST_CASE("a description serves the variants inside the elements")
    checkEncodes(variableArray(whole, partial), "00 00 00 01 00 00 00 00 " + one);
 
    HLAfixedArray into = fixedArray(partial, partial, whole);
-   std::string const numbers = hex(fixedArray(whole, record(float64(1), number(2)), record(float64(3), number(4))).encode());
+   HLAfixedRecord const other = record(float64(1), number(2));
+   std::string const numbers = hex(fixedArray(whole, other, record(float64(3), number(4))).encode());
    into.decode(data(numbers));
    checkEncodes(into, numbers);
    HLAvariableArray grown = variableArray(partial, whole);
@@ -218,7 +224,8 @@ TEST_CASE("a description serves the variants inside the elements")
 
    std::string const extendables =
       hex(fixedArray(Extendable(), holding<Extendable>(text(L"a")), holding<Extendable>(text(L"a"))).encode());
-   HLAfixedArray extended = fixedArray(Extendable(), holding<Extendable>(textAlone(L"a")), holding<Extendable>(text(L"a")));
+   HLAfixedArray extended =
+      fixedArray(Extendable(), holding<Extendable>(textAlone(L"a")), holding<Extendable>(text(L"a")));
    checkEncodes(extended, extendables);
    extended.decode(data(extendables));
    checkEncodes(extended, extendables);
@@ -268,21 +275,19 @@ TEST_CASE("a declared discriminant does not hide the variant that another elemen
 
 TEST_CASE("an element that holds a discriminant without the variant another has is refused")
 {
-   std::wstring const message = L"the discriminant has no variant in this HLAvariantRecord and has one in another element of "
-      L"the array";
    HLAvariableArray array = variableArray(Reading(), declared(NUMBER));
    CHECK(hex(declared(NUMBER).encode()) == "00 00 00 02");
    array.addElement(number(1.5));
-   CHECK(notEncoded(array) == message);
-   CHECK(notEncoded(framed(array)) == message);
+   CHECK(notEncoded(array) == NO_VARIANT_HERE);
+   CHECK(notEncoded(framed(array)) == NO_VARIANT_HERE);
    // Its copy takes the variant when it is decoded; the element of the caller stays as it is.
    std::string const numbers = hex(variableArray(text(L""), number(1), number(2)).encode());
    array.decode(data(numbers));
    checkEncodes(array, numbers);
    Reading lent = declared(NUMBER);
    array.setElementPointer(0, &lent);
-   CHECK(notDecoded(array, numbers) == message);
-   CHECK(notEncoded(array) == message);
+   CHECK(notDecoded(array, numbers) == NO_VARIANT_HERE);
+   CHECK(notEncoded(array) == NO_VARIANT_HERE);
    // With another discriminant it says nothing wrong.
    lent.setDiscriminant(int32(NOTHING));
    checkEncodes(array, hex(variableArray(text(L""), reading(NOTHING), number(2)).encode()));
@@ -352,10 +357,8 @@ TEST_CASE("an element that replaces another in a record is placed by what both s
    checkEncodes(HLAfixedRecord(fields), expected);
    fields.decode(data(expected));
    checkEncodes(fields, expected);
-   // The copy also takes the number, as the one it replaced.
-   std::string const numbers = hex(framed(number(2.5)).encode());
-   fields.decode(data(numbers));
-   checkEncodes(fields, numbers);
+   // The copy has the variants it was made with, and takes no other.
+   CHECK(says(notDecoded(fields, hex(framed(number(2.5)).encode())), L"has no variant"));
    fields.setElementPointer(1, &lent);
    checkEncodes(fields, expected);
    checkEncodes(HLAfixedRecord(fields), expected);
@@ -375,10 +378,30 @@ TEST_CASE("an element that replaces another in a record is placed by what both s
    Reading other;
    other.addVariant(int32(TEXT), float64(1));
    std::string const before = hex(fields.encode());
-   CHECK(says(refusal([&] { fields.set(1, other); }), L"does not have the datatype of the field at index 1"));
-   CHECK(says(refusal([&] { fields.setElementPointer(1, &other); }), L"does not have the datatype of the field at index 1"));
+   std::wstring const refused = L"does not have the datatype of the field at index 1";
+   CHECK(says(refusal([&] { fields.set(1, other); }), refused));
+   CHECK(says(refusal([&] { fields.setElementPointer(1, &other); }), refused));
    checkEncodes(fields, before);
-   CHECK(says(refusal([&] { choice.setVariant(octet(1), framed(other)); }), L"does not have the datatype of the variant"));
+   CHECK(says(refusal([&] { choice.setVariant(octet(1), framed(other)); }),
+              L"does not have the datatype of the variant"));
+}
+
+TEST_CASE("an element that replaces another is not given a value it does not have")
+{
+   // It holds a discriminant whose variant only the one before it had.
+   HLAfixedRecord fields = framed(number(1.5));
+   fields.set(1, declared(NUMBER));
+   CHECK(notEncoded(fields) == NO_VARIANT_HERE);
+   fields.set(1, number(2.5));
+   checkEncodes(fields, hex(framed(number(2.5)).encode()));
+
+   // What an extendable record received and does not know is passed on.
+   std::string const received = "01 00 00 00 00 00 00 12 3f f8 00 00 00 00 00 00 00 00 00 01 00 00 00 01 00 61";
+   Extendable unknown;
+   unknown.decode(data(received));
+   HLAfixedRecord around = framed(holding<Extendable>(textAlone(L"b")));
+   around.set(1, unknown);
+   checkEncodes(around, "07" + PADDING_7 + received + " 09");
 }
 
 TEST_CASE("a value goes into an element of the caller that describes more, or less")
@@ -394,7 +417,8 @@ TEST_CASE("a value goes into an element of the caller that describes more, or le
    HLAvariableArray array(record(int16(0), textAlone(L""), octet(0)));
    array.addElementPointer(&less);
    array.set(0, record(int16(7), text(L"ab"), octet(8)));
-   checkEncodes(array, hex(variableArray(record(int16(0), text(L""), octet(0)), record(int16(7), text(L"ab"), octet(8))).encode()));
+   HLAfixedRecord const whole = record(int16(7), text(L"ab"), octet(8));
+   checkEncodes(array, hex(variableArray(whole, whole).encode()));
 }
 
 // ---- Nobody does
@@ -481,6 +505,18 @@ TEST_CASE("elements that describe different datatypes are refused")
    Reading good = textAlone(L"cd");
    array.setElementPointer(1, &good);
    checkEncodes(array, hex(variableArray(text(L""), text(L"ab"), text(L"cd")).encode()));
+
+   // In an extendable record, which has its place whatever is in it, the one that holds the array is refused.
+   Extendable first, second;
+   good.addVariant(int32(NUMBER), int32(5));
+   first.addVariant(octet(2), HLAoctet()).addVariantPointer(octet(1), &array);
+   second.addVariant(octet(1), Readings()).addVariant(octet(2), octet(5));
+   HLAvariableArrayT<Extendable> extendables;
+   extendables.addElementPointer(&first).addElement(second);
+   CHECK(ofAnotherDatatype(notEncoded(extendables), 1));
+   first.setDiscriminant(octet(2));
+   checkEncodes(extendables,
+                "00 00 00 02 00 00 00 00 02 00 00 00 00 00 00 01 00" + PADDING_7 + "02 00 00 00 00 00 00 01 05");
 }
 
 // ---- Elements of the federate
@@ -525,7 +561,11 @@ namespace
    public:
       Sealed() { appendElement(float64(0)); }
       Element clone() const override { return Element(new Sealed(*this)); }
-      bool isSameTypeAs(DataElement const& other) const override { return dynamic_cast<Sealed const*>(&other) != nullptr; }
+      bool isSameTypeAs(DataElement const& other) const override
+      {
+         return dynamic_cast<Sealed const*>(&other) != nullptr;
+      }
+
       void encodeInto(Octets& buffer) const override { buffer.insert(buffer.end(), {'a', 'b', 'c'}); }
       size_t decodeFrom(Octets const&, size_t index) override { return index + 3; }
       size_t getEncodedLength() const override { return 3; }
@@ -547,7 +587,8 @@ TEST_CASE("a class of the federate derived from a constructed element keeps its 
    received.addElement(partial);
    received.decode(data(expected));
    checkEncodes(received, expected);
-   CHECK(as<Shot>(received.get(0)).prepared() == 2);
+   CHECK(as<Shot>(received.get(0)).prepared() == 1);
+   CHECK(as<Shot>(received.get(1)).prepared() == 1);
 
    HLAfixedRecord fields = record(octet(7), Sealed(), octet(9));
    checkEncodes(fields, "07 61 62 63 09");
@@ -602,7 +643,7 @@ TEST_CASE("the octets are those of the datatype, or there are none")
          ++decoded;
       } else {
          INFO("refused: " << std::string(why.begin(), why.end()));
-         bool const allowed = values.undescribed() || values.partialOfTheCaller();
+         bool const allowed = values.undescribed() || values.partial();
          REQUIRE(allowed);
          ++notTaken;
       }
