@@ -17,8 +17,6 @@
 
 #include <RTI/encoding/HLAextendableVariantRecord.h>
 
-#include <algorithm>
-
 #include <RTI/VariableLengthData.h>
 
 #include "encoding/variants.h"
@@ -33,12 +31,15 @@ namespace rti1516_2025
       // Of the record, and the largest one of an alternative.
       unsigned int const BOUNDARY = 8;
 
-      void checkBoundary(DataElement const& alternative)
+      // The layout of an alternative, which must have a place in the record.
+      LayoutPtr placed(Variants const& variants, Octets const& key, Layout const& layout)
       {
-         if (alternative.getOctetBoundary() > BOUNDARY) {
+         LayoutPtr const alternative = variants.placed(key, layout);
+         if (alternative->boundary() > BOUNDARY) {
             refuse(L"an alternative of an HLAextendableVariantRecord with an octet boundary of "
-               + std::to_wstring(alternative.getOctetBoundary()) + L", above 8");
+               + std::to_wstring(alternative->boundary()) + L", above 8");
          }
+         return alternative;
       }
    }
 
@@ -47,10 +48,16 @@ namespace rti1516_2025
    public:
       explicit HLAextendableVariantRecordImplementation(DataElement const& prototype) : variants(prototype) {}
 
-      // An alternative begins at a multiple of 8 whatever it is, so its own octet boundary is not needed.
-      Description description() const override
+      LayoutPtr layout() const override
       {
-         return variants.empty() ? VARIANTS_UNKNOWN : std::max(VARIANTS_UNKNOWN, variants.description());
+         return Layout::extendable(BOUNDARY, variants.layouts());
+      }
+
+      void learn(Constructed const& other) override
+      {
+         if (auto const* const record = dynamic_cast<HLAextendableVariantRecordImplementation const*>(&other)) {
+            variants.learn(record->variants);
+         }
       }
 
       void dropValues() override
@@ -98,16 +105,17 @@ namespace rti1516_2025
 
    void HLAextendableVariantRecord::encodeInto(std::vector<Octet>& buffer) const
    {
-      DataElement const* const alternative = _impl->variants.selected();
+      Variants const& variants = _impl->variants;
+      LayoutPtr const layout = Handed::to(*_impl);
+      Octets const key = variants.selected();
       Octets octets;
-      if (alternative != nullptr) {
-         checkBoundary(*alternative);
-         alternative->encodeInto(octets);
+      if (Slot const* const alternative = variants.find(key)) {
+         appendPart(*alternative, placed(variants, key, *layout), octets, 0);
       } else {
          octets = _impl->passedOn;
       }
       Appending appending(buffer);
-      appendPart(_impl->variants.discriminant(), buffer, appending.start());
+      appendPart(variants.discriminant(), buffer, appending.start());
       pad(buffer, appending.start(), COUNT_SIZE);
       appendCount(buffer, octets.size());
       pad(buffer, appending.start(), BOUNDARY);
@@ -125,8 +133,10 @@ namespace rti1516_2025
    {
       Decoding const decoding;
       need(buffer.size(), index, 0);
+      Variants& variants = _impl->variants;
+      LayoutPtr const layout = Handed::to(*_impl);
       Octets key;
-      size_t at = _impl->variants.readDiscriminant(buffer, index, key);
+      size_t at = variants.readDiscriminant(buffer, index, key);
       at = skip(buffer, index, at, COUNT_SIZE);
       size_t const length = readCount(buffer.data(), buffer.size(), at);
       at += COUNT_SIZE;
@@ -137,31 +147,30 @@ namespace rti1516_2025
 
       // In a buffer of its own, an alternative cannot read past the announced length.
       Octets octets(buffer.data() + at, buffer.data() + at + length);
-      DataElement* const alternative = _impl->variants.find(key);
-      if (alternative != nullptr) {
-         checkBoundary(*alternative);
-         size_t const used = alternative->decodeFrom(octets, 0);
+      if (Slot const* const alternative = variants.find(key)) {
+         size_t const used = readPart(*alternative, placed(variants, key, *layout), octets, 0, 0);
          if (used != length) {
             refuse(L"an alternative of an HLAextendableVariantRecord takes " + std::to_wstring(used)
                + L" octet(s) of the " + std::to_wstring(length) + L" announced");
          }
          octets.clear();
       }
-      _impl->variants.selectKey(key);
+      variants.selectKey(key);
       _impl->passedOn.swap(octets);
       return at + length;
    }
 
    size_t HLAextendableVariantRecord::getEncodedLength() const
    {
-      DataElement const* const alternative = _impl->variants.selected();
-      if (alternative != nullptr) {
-         checkBoundary(*alternative);
-      }
-      size_t at = endOfPart(_impl->variants.discriminant(), 0);
+      Variants const& variants = _impl->variants;
+      LayoutPtr const layout = Handed::to(*_impl);
+      Octets const key = variants.selected();
+      Slot const* const alternative = variants.find(key);
+      size_t at = endOfPart(variants.discriminant(), 0);
       at += paddingAt(at, COUNT_SIZE) + COUNT_SIZE;
       at += paddingAt(at, BOUNDARY);
-      return at + (alternative != nullptr ? alternative->getEncodedLength() : _impl->passedOn.size());
+      return alternative == nullptr ? at + _impl->passedOn.size()
+                                    : endOfPart(*alternative, placed(variants, key, *layout), at);
    }
 
    unsigned int HLAextendableVariantRecord::getOctetBoundary() const

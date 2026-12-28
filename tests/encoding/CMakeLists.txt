@@ -1,6 +1,8 @@
 microrti_add_part_test(test_encoding PARTS foundation time encoding SOURCES
    arrays_test.cpp
    checks.cpp
+   described_elements_test.cpp
+   described_values.cpp
    fixed_record_test.cpp
    hostile_input_test.cpp
    logical_times_test.cpp

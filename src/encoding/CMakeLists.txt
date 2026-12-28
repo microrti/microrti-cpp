@@ -8,6 +8,7 @@ microrti_add_part(encoding
    HLAvariantRecord.cpp
    arrays.cpp
    datatype.cpp
+   layout.cpp
    logical_times.cpp
    variants.cpp
    wire.cpp)

@@ -56,10 +56,10 @@ namespace microrti
          // Selects a discriminant, and declares it if it has no alternative.
          void select(DataElement const& discriminant);
 
-         // The alternative of the selected discriminant, null if it has none; refuses if none is selected.
-         DataElement* selected() const;
+         // The octets of the selected discriminant; refuses if none is selected.
+         Octets selected() const;
 
-         // The same for getVariant: refuses if there is no alternative.
+         // The alternative of the selected discriminant, for getVariant: refuses if it has none.
          DataElement const& variant() const;
 
          // True if `discriminant` has an alternative of the datatype of `value`.
@@ -68,27 +68,24 @@ namespace microrti
          // The largest octet boundary of all the alternatives, 1 without any.
          unsigned int boundary() const;
 
-         // The same, to place an alternative: refuses if that of any of them is not known.
-         unsigned int knownBoundary() const;
+         // What every alternative says of its datatype, and the discriminants declared without one.
+         Layout::Alternatives layouts() const;
 
-         // True without any alternative.
-         bool empty() const
-         {
-            return _alternatives.empty();
-         }
-
-         // What the alternatives say, COMPLETE without any (datatype.h).
-         Description description() const;
+         // Takes the alternatives and the declarations of another record, without the values.
+         void learn(Variants const& other);
 
          // Keeps the alternatives, the declarations and the discriminant, without the values.
          void dropValues();
 
-         // Decodes a discriminant and gives its octets, which `find`, `knows` and `selectKey` take. Nothing is
+         // Decodes a discriminant and gives its octets, which the next methods take. Nothing is
          // selected yet: a value that is refused leaves the record its discriminant. Returns the index after it.
          std::size_t readDiscriminant(Octets const& buffer, std::size_t index, Octets& key) const;
 
          // The alternative of a discriminant, null if it has none.
-         DataElement* find(Octets const& key) const;
+         Slot const* find(Octets const& key) const;
+
+         // How to place the alternative of a discriminant, by the layout of the record.
+         LayoutPtr placed(Octets const& key, Layout const& layout) const;
 
          // True if a discriminant has an alternative or was declared without one.
          bool knows(Octets const& key) const;

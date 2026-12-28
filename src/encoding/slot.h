@@ -6,9 +6,11 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "encoding/datatype.h"
+#include "encoding/layout.h"
 #include "encoding/wire.h"
 
 namespace microrti
@@ -18,14 +20,24 @@ namespace microrti
       class Slot
       {
       public:
-         explicit Slot(DataElement const& value) : Slot(value, describe(value)) {}
-
-         explicit Slot(DataElement* lent) : _own(), _at(nullptr), _lent(nullptr), _description(COMPLETE)
+         explicit Slot(DataElement const& value)
+            : _own(copyOf(value)), _at(_own.get()), _constructed(nullptr), _said()
          {
-            refer(lent);
+            Described described = describe(*_at);
+            _constructed = described.constructed;
+            _said = std::move(described.layout);
          }
 
-         Slot(Slot const& rhs) : Slot(rhs.element(), rhs.description()) {}
+         explicit Slot(DataElement* lent) : _own(), _at(nullptr), _constructed(nullptr), _said()
+         {
+            refer(lent, LayoutPtr());
+         }
+
+         Slot(Slot const& rhs) : Slot(rhs.element())
+         {
+            _said = rhs.layout();
+         }
+
          Slot(Slot&& rhs) noexcept = default;
          Slot& operator=(Slot const&) = delete;
          Slot& operator=(Slot&& rhs) noexcept = default;
@@ -40,28 +52,62 @@ namespace microrti
             return _own != nullptr;
          }
 
-         // What the element says of its datatype. The caller may give its own element variants at any time.
-         Description description() const
+         // Null if the part is not a constructed element.
+         Constructed const* constructed() const
          {
-            return _lent != nullptr ? _lent->description() : _description;
+            return _constructed;
+         }
+
+         // What is known of the datatype: by the element, and by those that were here before it. A copy does not
+         // change, and the caller may give its own element variants at any time.
+         LayoutPtr layout() const
+         {
+            return owned() ? _said : withHint(saidByElement(), _said);
+         }
+
+         // False if `value` is of another datatype than the element that is here. The isSameTypeAs of the templates
+         // compares the class alone.
+         bool accepts(DataElement const& value) const
+         {
+            return element().isSameTypeAs(value) && united(layout(), describe(value).layout) != nullptr;
          }
 
          // Replaces the copy by a copy of `value`, or writes `value` into the element of the caller, as the
-         // headers of the arrays say; those of the records do not say it, and it is the same there.
-         // DataElement has no assignment, so `value` goes through its octets.
+         // headers of the arrays say; those of the records do not say it, and it is the same there. What was known
+         // of the datatype stays known, for `value` may leave it out.
          void set(DataElement const& value)
          {
-            if (_own) {
-               // The new copy is made before the present one goes: `value` may be that one, or a part of it.
-               *this = Slot(value);
-            } else if (_at != &value) {
-               Octets octets;
-               value.encodeInto(octets);
-               _at->decodeFrom(octets, 0);
+            if (_at != &value) {
+               // Made before the present one goes: `value` may be a part of it.
+               Slot copy(value);
+               if (owned()) {
+                  copy._said = withHint(copy._said, _said);
+                  *this = std::move(copy);
+               } else {
+                  write(copy);
+               }
             }
          }
 
-         void refer(DataElement* lent)
+         // DataElement has no assignment, so the value goes through its octets. Either element may leave out what the
+         // other says: both go by one layout.
+         void write(Slot const& value)
+         {
+            LayoutPtr const both = united(layout(), value.layout());
+            if (both == nullptr) {
+               refuse(L"the value does not have the datatype of the element of the caller it is written into");
+            }
+            Octets octets;
+            {
+               Handed const handed(value._constructed, both);
+               value.element().encodeInto(octets);
+            }
+            Handed const handed(_constructed, both);
+            _at->decodeFrom(octets, 0);
+         }
+
+         // Puts an element of the caller here, of a datatype of which `said` is known, or nothing if that is null.
+         void refer(DataElement* lent, LayoutPtr said)
          {
             if (lent == nullptr) {
                refuse(L"a null pointer to an element");
@@ -70,35 +116,49 @@ namespace microrti
             if (lent != _own.get()) {
                _own.reset();
                _at = lent;
-               _lent = constructedOf(*lent);
-               _description = COMPLETE;
+               _constructed = describe(*lent).constructed;
+               _said = std::move(said);
+            }
+         }
+
+         // Gives the element the variants that another has, without their values. What contradicts it is left aside.
+         // For a prototype: another element would then have a value nobody gave it.
+         void learn(Slot const& other)
+         {
+            if (_constructed == nullptr || other._constructed == nullptr) {
+               return;
+            }
+            LayoutPtr const known = layout();
+            if (united(known, other.layout()) != known) {
+               _constructed->learn(*other._constructed);
+               if (owned()) {
+                  // The other place may know more than the element that is there.
+                  _said = withHint(withHint(saidByElement(), _said), other.layout());
+               }
             }
          }
 
       private:
-         Slot(DataElement const& value, Description description)
-            : _own(copyOf(value)), _at(_own.get()), _lent(nullptr), _description(description)
+         LayoutPtr saidByElement() const
          {
+            return _constructed != nullptr ? _constructed->layout() : Layout::value(_at->getOctetBoundary());
+         }
+
+         // `hint`, which may be null, is left aside if it contradicts what is said, or itself.
+         static LayoutPtr withHint(LayoutPtr const& said, LayoutPtr const& hint)
+         {
+            LayoutPtr const both = hint == nullptr || hint->contradicts() ? said : united(said, hint);
+            return both == nullptr ? said : both;
          }
 
          std::unique_ptr<DataElement> _own;
          DataElement* _at;
-         // The implementation of a constructed element of the caller, asked each time; null for any other.
-         Constructed const* _lent;
-         // For all the others: a copy does not change.
-         Description _description;
+         Constructed* _constructed;
+         // What a copy says; what was said here before an element of the caller, null if nothing was.
+         LayoutPtr _said;
       };
 
       typedef std::vector<Slot> Slots;
-
-      // The element of a slot, to be put at its octet boundary: refuses if that is not known.
-      inline DataElement& placeable(Slot const& slot, wchar_t const* what)
-      {
-         if (slot.description() == LAYOUT_UNKNOWN) {
-            refuseUnknownLayout(what);
-         }
-         return slot.element();
-      }
 
       // `index`, which must be the index of a slot.
       inline std::size_t checkedIndex(Slots const& slots, std::size_t index)
@@ -107,6 +167,26 @@ namespace microrti
             refuse(L"no element at index " + std::to_wstring(index) + L" of " + std::to_wstring(slots.size()));
          }
          return index;
+      }
+
+      // The functions of wire.h for the part in a slot, placed by a layout that may say more than the part does.
+      inline void appendPart(Slot const& part, LayoutPtr const& layout, Octets& buffer, std::size_t start)
+      {
+         Handed const handed(part.constructed(), layout);
+         appendPart(part.element(), layout->boundary(), buffer, start);
+      }
+
+      inline std::size_t readPart(Slot const& part, LayoutPtr const& layout, Octets const& buffer, std::size_t start,
+                                  std::size_t at)
+      {
+         Handed const handed(part.constructed(), layout);
+         return readPart(part.element(), layout->boundary(), buffer, start, at);
+      }
+
+      inline std::size_t endOfPart(Slot const& part, LayoutPtr const& layout, std::size_t offset)
+      {
+         Handed const handed(part.constructed(), layout);
+         return endOfPart(part.element(), layout->boundary(), offset);
       }
    }
 }
