@@ -120,6 +120,8 @@ TEST_CASE("the type of a record is that of its fields")
    CHECK_FALSE(element.isSameTypeAs(record(octet(3))));
    CHECK_FALSE(element.isSameTypeAs(record(octet(3), int32(4), octet(5))));
    CHECK_FALSE(element.isSameTypeAs(record(int32(4), octet(3))));
+   CHECK_FALSE(element.isSameTypeAs(record(int32(4), int32(4))));
+   CHECK_FALSE(element.isSameTypeAs(record(octet(3), octet(4))));
    CHECK_FALSE(element.isSameTypeAs(octet(1)));
    CHECK(element.hasElementSameTypeAs(1, int32(9)));
    CHECK_FALSE(element.hasElementSameTypeAs(0, int32(9)));
