@@ -18,6 +18,7 @@
 #include <RTI/encoding/HLAvariantRecord.h>
 
 #include "checks.h"
+#include "described_values.h"
 
 using namespace encoding_tests;
 
@@ -553,4 +554,61 @@ TEST_CASE("a class of the federate derived from a constructed element keeps its 
    fields.decode(data("07 61 62 63 08"));
    checkEncodes(fields, "07 61 62 63 08");
    checkEncodes(variableArray(Sealed(), Sealed(), Sealed()), "00 00 00 02 61 62 63 61 62 63");
+}
+
+// ---- Any datatype, any description
+
+// Values of datatypes drawn at random. Every array has a prototype or an element that describes it, or none does: the
+// library then gives the octets of the encoder of the test, and refuses only in the last case. What it decodes is the
+// value.
+TEST_CASE("the octets are those of the datatype, or there are none")
+{
+   int right = 0, refused = 0, decoded = 0, notTaken = 0;
+   for (unsigned int seed = 1; seed <= 10000; ++seed) {
+      DescribedValues values(seed);
+      DescribedValues::Type const type = values.type();
+      DescribedValues::Value const value = values.value(type);
+      std::string const expected = hex(DescribedValues::octets(type, value));
+      std::string const what = "seed " + std::to_string(seed) + ", " + type.text();
+      CAPTURE(what);
+
+      // Everything described: the same octets both ways, without exception.
+      Element element = values.element(type, value);
+      REQUIRE(hex(element->encode()) == expected);
+      REQUIRE(element->getEncodedLength() == octets(expected).size());
+      REQUIRE(element->getOctetBoundary() == type.boundary());
+      Element blank = values.blank(type);
+      blank->decode(data(expected));
+      REQUIRE(hex(blank->encode()) == expected);
+
+      // Some descriptions left out where others remain, or all of them.
+      values.leaveOut();
+      element = values.element(type, value);
+      std::wstring why = refusal([&] { element->encode(); });
+      if (why.empty()) {
+         REQUIRE(hex(element->encode()) == expected);
+         REQUIRE(element->getEncodedLength() == octets(expected).size());
+         REQUIRE(hex(element->clone()->encode()) == expected);
+         ++right;
+      } else {
+         INFO("refused: " << std::string(why.begin(), why.end()));
+         REQUIRE(values.undescribed());
+         ++refused;
+      }
+      blank = values.blank(type);
+      why = refusal([&] { blank->decode(data(expected)); });
+      if (why.empty()) {
+         REQUIRE(hex(blank->encode()) == expected);
+         ++decoded;
+      } else {
+         INFO("refused: " << std::string(why.begin(), why.end()));
+         bool const allowed = values.undescribed() || values.partialOfTheCaller();
+         REQUIRE(allowed);
+         ++notTaken;
+      }
+   }
+   // Each path was walked often enough to mean something.
+   for (int count : {right, refused, decoded, notTaken}) {
+      CHECK(count >= 50);
+   }
 }
