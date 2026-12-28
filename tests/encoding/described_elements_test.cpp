@@ -729,10 +729,15 @@ TEST_CASE("elements that describe different datatypes are refused")
 
    // Also the one element of an array of one, which has its place whatever the others say.
    Reading only;
-   HLAfixedArray one(text(L""), 1);
+   HLAfixedRecord onlyRecord;
+   onlyRecord.appendElementPointer(&only);
+   HLAfixedArray one(text(L""), 1), oneRecord(record(text(L"")), 1);
    one.setElementPointer(0, &only);
+   oneRecord.setElementPointer(0, &onlyRecord);
    only.addVariant(int32(NUMBER), int32(5));
    CHECK(ofAnotherDatatype(notEncoded(one), 0));
+   CHECK(ofAnotherDatatype(notEncoded(oneRecord), 0));
+   CHECK(ofAnotherDatatype(notDecoded(oneRecord, "00 00 00 02 00 00 00 05"), 0));
 
    // In an extendable record, which has its place whatever is in it, the one that holds the array is refused.
    Extendable first, second;
