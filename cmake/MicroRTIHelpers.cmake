@@ -15,6 +15,8 @@ function(microrti_compile_settings target)
       target_compile_options(${target} PRIVATE /W4 /utf-8 /EHsc $<$<BOOL:${MICRORTI_WERROR}>:/WX>)
       # A dllexport class with a member of the C++ library (4251, 4275): inherent to the standard headers.
       target_compile_options(${target} PRIVATE /wd4251 /wd4275)
+      # `if (sizeof(wchar_t) == 2)` is how a source is portable.
+      target_compile_options(${target} PRIVATE /wd4127)
    else ()
       target_compile_options(${target} PRIVATE -Wall -Wextra $<$<BOOL:${MICRORTI_WERROR}>:-Werror>)
    endif ()
@@ -44,6 +46,8 @@ function(microrti_add_part_test name)
    add_executable(${name} ${ARG_SOURCES} $<TARGET_PROPERTY:microrti_test_main,INTERFACE_SOURCES>)
    microrti_compile_settings(${name})
    microrti_part_of(${name} RTI)
+   # What such a test needs of the two other libraries, it holds.
+   target_compile_definitions(${name} PRIVATE STATIC_FEDTIME STATIC_AUTHORIZER)
    target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/tests")
    target_include_directories(${name} SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/tests/third_party")
    foreach (part IN LISTS ARG_PARTS)

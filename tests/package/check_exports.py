@@ -23,7 +23,11 @@ import subprocess
 import sys
 
 NAMESPACES = ("rti1516_2025", "microrti")
-# The two classes that are not in the RTI library (12.12.1.1), by the header that declares each.
+# Private functions the headers declare so that nobody calls them ("not allowed"): they have no definition.
+FORBIDDEN = {(array, member, signature % {"array": array})
+             for array in ("HLAfixedArray", "HLAvariableArray")
+             for member, signature in ((array, "void ()"), ("operator=", "%(array)s &(const %(array)s &)"))}
+# The two classes that are not in the RTI library (12.12.1.1).
 ELSEWHERE = {"LogicalTimeFactoryFactory": "fedtime", "AuthorizerFactoryFactory": "authorizer"}
 
 
@@ -110,6 +114,9 @@ class Headers:
             else:
                 absent = not (node.get("pure") or node.get("explicitlyDeleted") or node.get("explicitlyDefaulted")
                               or node.get("isImplicit") or any(i.get("kind") == "CompoundStmt" for i in inner))
+            signature = node.get("type", {}).get("qualType", "").replace("rti1516_2025::", "")
+            if path and (path[-1], name, signature) in FORBIDDEN:
+                absent = False
             if absent:
                 readable = "::".join([space] + path + [name])
                 if marked:
@@ -161,7 +168,9 @@ def main():
         if len(headers.functions) < 500:
             failures.append("only %d declarations read: the headers were not understood" % len(headers.functions))
         for name, (library, readable) in sorted(headers.functions.items(), key=lambda item: item[1][1]):
-            if name not in libraries[library]:
+            # An abstract class has only the constructor of a base, C2 in the place of C1, with some compilers.
+            base = re.sub(r"([CD])1E", r"\g<1>2E", name, count=1)
+            if name not in libraries[library] and base not in libraries[library]:
                 failures.append("%s does not export %s (%s)" % (library, readable, name))
         for readable in headers.unmarked:
             failures.append("%s is declared, not defined, and not marked for export" % readable)

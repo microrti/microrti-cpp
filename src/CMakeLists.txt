@@ -84,12 +84,12 @@ if (WIN32)
       COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MICRORTI_CORE_PATH}" "$<TARGET_FILE_DIR:microrti_rti>"
       VERBATIM)
 elseif (APPLE)
-   target_link_options(microrti_rti PRIVATE
-      "LINKER:-unexported_symbols_list,${PROJECT_SOURCE_DIR}/cmake/unexported.txt" "LINKER:-dead_strip")
-   set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/unexported.txt")
+   target_link_options(microrti_rti PRIVATE "LINKER:-dead_strip")
 else ()
+   # nodelete: the core has threads of its own, which must keep their code (native/include/microrti_core.h).
    target_link_options(microrti_rti PRIVATE
-      "LINKER:--version-script=${PROJECT_SOURCE_DIR}/cmake/exports.map" "LINKER:--gc-sections")
+      "LINKER:--version-script=${PROJECT_SOURCE_DIR}/cmake/exports.map" "LINKER:--gc-sections"
+      "LINKER:-z,nodelete")
    set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/exports.map")
    if (NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
       # A function declared and not written is found here, not in the programs of the users.

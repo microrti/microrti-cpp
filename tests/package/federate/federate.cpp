@@ -3,6 +3,7 @@
 // A federate with the standard API alone: it creates a federation execution on the RTI inside the process, joins
 // it and advances its logical time. Usage: federate <FOM module>
 
+#include <RTI/NullFederateAmbassador.h>
 #include <RTI/RTI1516.h>
 #include <RTI/time/HLAinteger64Time.h>
 
