@@ -77,6 +77,10 @@ if (WIN32)
       DEPENDS federate own_logical_time COMMAND_EXPAND_LISTS VERBATIM)
    run_federate(replaced_logical_time "${_program}" ON)
 else ()
+   if (NOT APPLE)
+      # Some linkers write by default a run path that goes before LD_LIBRARY_PATH.
+      target_link_options(federate PRIVATE "LINKER:--enable-new-dtags")
+   endif ()
    run_federate(replaced_logical_time "$<TARGET_FILE:federate>" ON)
    set_property(TEST replaced_logical_time PROPERTY ENVIRONMENT
       "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:own_logical_time>" "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:own_logical_time>")

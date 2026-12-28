@@ -177,8 +177,9 @@ def main():
         if len(headers.functions) < 500:
             failures.append("only %d declarations read: the headers were not understood" % len(headers.functions))
         for name, (library, readable) in sorted(headers.functions.items(), key=lambda item: item[1][1]):
-            # An abstract class has only the constructor of a base, C2 in the place of C1, with some compilers.
-            base = re.sub(r"([CD])1E", r"\g<1>2E", name, count=1)
+            # An abstract class has only the constructor of a base, C2 in the place of C1, with some compilers; and
+            # Clang names a destructor for Microsoft as the one that destroys virtual bases too, which no class has.
+            base = re.sub(r"^\?\?_D", "??1", re.sub(r"([CD])1E", r"\g<1>2E", name, count=1))
             if name not in libraries[library] and base not in libraries[library]:
                 failures.append("%s does not export %s (%s)" % (library, readable, name))
         for readable in headers.unmarked:

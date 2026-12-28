@@ -57,6 +57,9 @@ foreach (library rti fedtime authorizer)
       set_target_properties(microrti_${library} PROPERTIES INSTALL_RPATH "@loader_path" INSTALL_NAME_DIR "@rpath")
    elseif (UNIX)
       set_target_properties(microrti_${library} PROPERTIES INSTALL_RPATH "$ORIGIN")
+      # A run path LD_LIBRARY_PATH goes before (DT_RUNPATH), which is not what every linker writes by default: a
+      # federation puts its own logical time library there.
+      target_link_options(microrti_${library} PRIVATE "$<$<BOOL:${BUILD_SHARED_LIBS}>:LINKER:--enable-new-dtags>")
    endif ()
    target_compile_features(microrti_${library} INTERFACE cxx_std_14)
 endforeach ()

@@ -18,7 +18,9 @@ case "$platform" in
 esac
 
 rm -rf "$build" "dist/$name"
-cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DMICRORTI_WERROR=ON -DBUILD_SHARED_LIBS=ON "$@"
+# The same directories on every platform: some distributions have lib64.
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DMICRORTI_WERROR=ON -DBUILD_SHARED_LIBS=ON \
+  -DCMAKE_INSTALL_LIBDIR=lib "$@"
 for configuration in $configurations; do
   cmake --build "$build" --config "$configuration" --parallel "${JOBS:-4}"
   ctest --test-dir "$build" -C "$configuration" --output-on-failure --parallel "${JOBS:-4}"

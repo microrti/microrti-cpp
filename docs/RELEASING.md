@@ -33,6 +33,10 @@ To give the libraries the names of another build, for a federate that is already
 are `MICRORTI_COMPILER_MARKER` (`-DMICRORTI_COMPILER_MARKER=gcc7`) and, for a whole name, `MICRORTI_RTI_NAME`,
 `MICRORTI_FEDTIME_NAME` and `MICRORTI_AUTHORIZER_NAME`.
 
+On Linux `LD_LIBRARY_PATH` (on macOS `DYLD_LIBRARY_PATH`) names the libraries to use in the place of those a federate
+was linked to, unless its run path goes first: with the linker of AlmaLinux 8, for one, link the federate with
+`-Wl,--enable-new-dtags`. On Windows the libraries next to the program are the ones it uses.
+
 On macOS a program also remembers in which library it found each symbol. The RTI library re-exports there the two
 functions of the other libraries, for the programs that found them in the RTI library of another RTI. A program that
 calls `LogicalTimeFactoryFactory` or `AuthorizerFactoryFactory` itself should name `fedtime` and `authorizer` before

@@ -19,6 +19,10 @@ add_test(NAME test_native COMMAND test_native)
 add_executable(native_exit_program exit_program.cpp)
 microrti_compile_settings(native_exit_program)
 target_link_libraries(native_exit_program PRIVATE microrti_core_c Threads::Threads)
+if (MSVC)
+   # A destructor that does not return (4722): the verdict of the program is its last act.
+   target_compile_options(native_exit_program PRIVATE /wd4722)
+endif ()
 foreach (scenario static first-use services nothing-freed callback-evoked callback-immediate other-thread)
    add_test(NAME test_native_exit_${scenario} COMMAND native_exit_program ${scenario})
    set_tests_properties(test_native_exit_${scenario} PROPERTIES
