@@ -1,0 +1,17 @@
+/* What the RTI library exports on ELF systems: the namespaces of the public headers, and nothing the compiler
+ * makes of the C++ library or of the core. Within those namespaces the visibility of each class decides. */
+{
+   global:
+      _ZN12rti1516_2025*;
+      _ZNK12rti1516_2025*;
+      _ZT[VISTC]N12rti1516_2025*;
+      _ZT[hv]*_N12rti1516_2025*;
+      _ZT[hv]*_NK12rti1516_2025*;
+      _ZN8microrti*;
+      _ZNK8microrti*;
+      _ZT[VISTC]N8microrti*;
+      _ZT[hv]*_N8microrti*;
+      _ZT[hv]*_NK8microrti*;
+   local:
+      *;
+};

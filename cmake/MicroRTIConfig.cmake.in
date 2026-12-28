@@ -1,0 +1,59 @@
+# MicroRTI for C++, version @PROJECT_VERSION@: `find_package(MicroRTI)`.
+#
+# Targets:
+#    MicroRTI::rti           the RTI library
+#    MicroRTI::fedtime       the logical time library
+#    MicroRTI::authorizer    the authorization library
+#
+# A federate links to the three. A federation that has its own logical time library links to it in the place of
+# MicroRTI::fedtime, and gives it the name of the standard one, by which the RTI library finds it:
+#    add_library(our_time SHARED our_time.cpp)
+#    target_compile_definitions(our_time PRIVATE BUILDING_FEDTIME)
+#    target_link_libraries(our_time PUBLIC MicroRTI::rti)
+#    microrti_name_library(our_time fedtime)
+# In the same way for the authorization library: BUILDING_AUTHORIZER, MicroRTI::authorizer, authorizer.
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+include("${CMAKE_CURRENT_LIST_DIR}/MicroRTINaming.cmake")
+set_property(GLOBAL PROPERTY MICRORTI_NAME_rti "@MicroRTI_NAME_rti@")
+set_property(GLOBAL PROPERTY MICRORTI_NAME_fedtime "@MicroRTI_NAME_fedtime@")
+set_property(GLOBAL PROPERTY MICRORTI_NAME_authorizer "@MicroRTI_NAME_authorizer@")
+set(MicroRTI_SHARED_LIBS "@BUILD_SHARED_LIBS@")
+
+# The core written in Rust: a DLL on Windows, a part of the static libraries elsewhere. Shared libraries
+# elsewhere hold it, and have no need of this target.
+if (NOT TARGET MicroRTI::core)
+   if (WIN32)
+      add_library(MicroRTI::core SHARED IMPORTED)
+      set_target_properties(MicroRTI::core PROPERTIES
+         IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_BINDIR@/@MicroRTI_CORE_FILE@"
+         IMPORTED_IMPLIB "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@MicroRTI_CORE_FILE@.lib")
+   elseif (NOT MicroRTI_SHARED_LIBS)
+      add_library(MicroRTI::core STATIC IMPORTED)
+      set_target_properties(MicroRTI::core PROPERTIES
+         IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@MicroRTI_CORE_FILE@"
+         INTERFACE_LINK_LIBRARIES "@MICRORTI_CORE_SYSTEM_LIBRARIES@")
+   endif ()
+endif ()
+
+include("${CMAKE_CURRENT_LIST_DIR}/MicroRTITargets.cmake")
+
+# A federate built as RelWithDebInfo or MinSizeRel takes the Release libraries, not the Debug ones: on Windows
+# the two have different C++ run-time libraries.
+foreach (_microrti_library rti fedtime authorizer)
+   foreach (_microrti_configuration RELWITHDEBINFO MINSIZEREL)
+      get_target_property(_microrti_configurations MicroRTI::${_microrti_library} IMPORTED_CONFIGURATIONS)
+      if (NOT _microrti_configuration IN_LIST _microrti_configurations)
+         set_target_properties(MicroRTI::${_microrti_library} PROPERTIES
+            MAP_IMPORTED_CONFIG_${_microrti_configuration} "Release;RelWithDebInfo;MinSizeRel;Debug")
+      endif ()
+   endforeach ()
+endforeach ()
+unset(_microrti_library)
+unset(_microrti_configuration)
+unset(_microrti_configurations)
+
+check_required_components(MicroRTI)

@@ -1,0 +1,83 @@
+# A federate, as a user builds one: this project knows MicroRTI for C++ as an installed package
+# (CMAKE_PREFIX_PATH) or, with FETCH=ON, as sources that FetchContent brings. Nothing here comes from the project
+# above: the same directory tries a release archive.
+cmake_minimum_required(VERSION 3.21)
+project(package-federate LANGUAGES CXX)
+
+option(FETCH "Build MicroRTI for C++ from its sources, with FetchContent" OFF)
+if (FETCH)
+   include(FetchContent)
+   # FETCHCONTENT_SOURCE_DIR_MICRORTI names the sources to use in the place of these.
+   FetchContent_Declare(MicroRTI
+      GIT_REPOSITORY https://github.com/microrti/microrti-cpp
+      GIT_TAG main)
+   FetchContent_MakeAvailable(MicroRTI)
+else ()
+   find_package(MicroRTI 0.1 REQUIRED)
+endif ()
+get_target_property(_type MicroRTI::rti TYPE)
+
+# On Windows a program finds its DLLs in its own directory.
+function(copy_runtime_dlls target directory)
+   if (WIN32 AND _type STREQUAL "SHARED_LIBRARY")
+      add_custom_command(TARGET ${target} POST_BUILD
+         COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
+         COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:${target}> "${directory}"
+         COMMAND_EXPAND_LISTS VERBATIM)
+   endif ()
+endfunction()
+
+enable_testing()
+function(run_federate name program own)
+   add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${program}" "-DOWN_LOGICAL_TIME=${own}"
+      "-DFOM=${CMAKE_CURRENT_SOURCE_DIR}/Package.xml" -P "${CMAKE_CURRENT_SOURCE_DIR}/run_federate.cmake")
+   set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+endfunction()
+
+add_executable(federate federate.cpp)
+target_link_libraries(federate PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer)
+copy_runtime_dlls(federate "$<TARGET_FILE_DIR:federate>")
+run_federate(standard_logical_time "$<TARGET_FILE:federate>" OFF)
+
+if (NOT _type STREQUAL "SHARED_LIBRARY")
+   # Static libraries: the federate holds its own LogicalTimeFactoryFactory, and the linker leaves ours out.
+   add_executable(federate_own_time federate.cpp own_logical_time.cpp)
+   target_link_libraries(federate_own_time PRIVATE MicroRTI::rti MicroRTI::authorizer)
+   run_federate(own_logical_time "$<TARGET_FILE:federate_own_time>" ON)
+   return()
+endif ()
+
+# The logical time library of a federation, in the place of ours (12.12.1.1).
+add_library(own_logical_time SHARED own_logical_time.cpp)
+target_compile_definitions(own_logical_time PRIVATE BUILDING_FEDTIME)
+target_link_libraries(own_logical_time PUBLIC MicroRTI::rti)
+microrti_name_library(own_logical_time fedtime)
+set_target_properties(own_logical_time PROPERTIES
+   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/own/$<CONFIG>"
+   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/own/$<CONFIG>"
+   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/own/$<CONFIG>")
+
+# A federate linked to it.
+add_executable(federate_own_time federate.cpp)
+target_link_libraries(federate_own_time PRIVATE MicroRTI::rti own_logical_time MicroRTI::authorizer)
+set_target_properties(federate_own_time PROPERTIES
+   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/linked/$<CONFIG>")
+copy_runtime_dlls(federate_own_time "$<TARGET_FILE_DIR:federate_own_time>")
+run_federate(own_logical_time "$<TARGET_FILE:federate_own_time>" ON)
+
+# The first federate, neither compiled nor linked again, that finds it before ours.
+if (WIN32)
+   set(_program "${CMAKE_CURRENT_BINARY_DIR}/replaced/$<CONFIG>/$<TARGET_FILE_NAME:federate>")
+   add_custom_target(replaced ALL
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/replaced/$<CONFIG>"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_FILE:federate> $<TARGET_RUNTIME_DLLS:federate>
+         "${CMAKE_CURRENT_BINARY_DIR}/replaced/$<CONFIG>"
+      COMMAND "${CMAKE_COMMAND}" -E copy $<TARGET_FILE:own_logical_time>
+         "${CMAKE_CURRENT_BINARY_DIR}/replaced/$<CONFIG>"
+      DEPENDS federate own_logical_time COMMAND_EXPAND_LISTS VERBATIM)
+   run_federate(replaced_logical_time "${_program}" ON)
+else ()
+   run_federate(replaced_logical_time "$<TARGET_FILE:federate>" ON)
+   set_property(TEST replaced_logical_time PROPERTY ENVIRONMENT
+      "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:own_logical_time>" "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:own_logical_time>")
+endif ()

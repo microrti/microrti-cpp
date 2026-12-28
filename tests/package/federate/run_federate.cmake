@@ -1,0 +1,18 @@
+# Runs a federate of this directory, and checks its exit code, its last word and whose logical time library it
+# used: cmake -DPROGRAM=<file> -DFOM=<file> -DOWN_LOGICAL_TIME=<ON|OFF> -P run_federate.cmake
+execute_process(COMMAND "${PROGRAM}" "${FOM}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+message("${output}")
+if (NOT result STREQUAL "0")
+   message(FATAL_ERROR "the federate ended with ${result}")
+endif ()
+if (NOT output MATCHES "federate: granted 5 of HLAinteger64Time")
+   message(FATAL_ERROR "the federate did not get to the end")
+endif ()
+if (output MATCHES "own logical time library: HLAinteger64Time")
+   set(own ON)
+else ()
+   set(own OFF)
+endif ()
+if (NOT own STREQUAL OWN_LOGICAL_TIME)
+   message(FATAL_ERROR "the logical time library of the federation: ${own}, expected ${OWN_LOGICAL_TIME}")
+endif ()

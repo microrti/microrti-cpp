@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<objectModel xmlns="http://standards.ieee.org/IEEE1516-2025">
+  <modelIdentification>
+    <name>Package</name>
+    <type>FOM</type>
+    <version>1.0</version>
+    <modificationDate>2026-12-28</modificationDate>
+    <securityClassification>unclassified</securityClassification>
+    <description>The FOM of the federate that tries an installed package</description>
+    <poc><pocType>Sponsor</pocType><pocOrg>MicroRTI</pocOrg></poc>
+  </modelIdentification>
+</objectModel>

@@ -5,9 +5,28 @@
 # the RTI library. A federation may replace either by its own. The RTI library is therefore linked against
 # stand-ins of the two, which have their names and symbols and are never installed; the real ones are linked
 # against the RTI library, and take the place of the stand-ins when a program runs.
-set(MICRORTI_RTI_NAME "rti1516_2025" CACHE STRING "File name of the RTI library")
-set(MICRORTI_FEDTIME_NAME "fedtime1516_2025" CACHE STRING "File name of the logical time library")
-set(MICRORTI_AUTHORIZER_NAME "authorizer1516_2025" CACHE STRING "File name of the authorization library")
+#
+# The names of the files: cmake/MicroRTINaming.cmake. No version in them nor in the names the system finds the
+# libraries by: the file name is the contract, and it is the same for every RTI.
+microrti_compiler_marker(_marker)
+set(MICRORTI_COMPILER_MARKER "" CACHE STRING
+   "The compiler marker of the file names; empty: the compiler in use (${_marker})")
+if (MICRORTI_COMPILER_MARKER)
+   set(_marker "${MICRORTI_COMPILER_MARKER}")
+endif ()
+set(MICRORTI_RTI_NAME "" CACHE STRING "File name of the RTI library; empty: rti1516_2025 and the marker")
+set(MICRORTI_FEDTIME_NAME "" CACHE STRING
+   "File name of the logical time library; empty: fedtime1516_2025 and the marker")
+set(MICRORTI_AUTHORIZER_NAME "" CACHE STRING
+   "File name of the authorization library; empty: authorizer1516_2025 and the marker")
+foreach (library rti fedtime authorizer)
+   string(TOUPPER ${library} _macro)
+   set(_name "${MICRORTI_${_macro}_NAME}")
+   if (NOT _name)
+      set(_name "${library}1516_2025${_marker}")
+   endif ()
+   set_property(GLOBAL PROPERTY MICRORTI_NAME_${library} "${_name}")
+endforeach ()
 
 set(_parts microrti_foundation microrti_time microrti_encoding microrti_core)
 set(_objects)
@@ -15,51 +34,90 @@ foreach (part IN LISTS _parts)
    list(APPEND _objects $<TARGET_OBJECTS:${part}>)
 endforeach ()
 
-add_library(microrti_rti ${_objects})
-add_library(microrti_fedtime fedtime/LogicalTimeFactoryFactory.cpp)
-add_library(microrti_authorizer libauth/AuthorizerFactoryFactory.cpp)
-add_library(MicroRTI::rti ALIAS microrti_rti)
-add_library(MicroRTI::fedtime ALIAS microrti_fedtime)
-add_library(MicroRTI::authorizer ALIAS microrti_authorizer)
-
-set_target_properties(microrti_rti PROPERTIES OUTPUT_NAME "${MICRORTI_RTI_NAME}" LINKER_LANGUAGE CXX)
-set_target_properties(microrti_fedtime PROPERTIES OUTPUT_NAME "${MICRORTI_FEDTIME_NAME}")
-set_target_properties(microrti_authorizer PROPERTIES OUTPUT_NAME "${MICRORTI_AUTHORIZER_NAME}")
-
-microrti_compile_settings(microrti_rti)
-microrti_part_of(microrti_rti RTI)
-foreach (library fedtime authorizer)
+if (BUILD_SHARED_LIBS)
+   set(_type SHARED)
+else ()
+   set(_type STATIC)
+endif ()
+add_library(microrti_rti ${_type} ${_objects})
+add_library(microrti_fedtime ${_type} fedtime/LogicalTimeFactoryFactory.cpp)
+add_library(microrti_authorizer ${_type} libauth/AuthorizerFactoryFactory.cpp)
+set_target_properties(microrti_rti PROPERTIES LINKER_LANGUAGE CXX)
+foreach (library rti fedtime authorizer)
    string(TOUPPER ${library} _macro)
+   add_library(MicroRTI::${library} ALIAS microrti_${library})
+   _microrti_file_name(microrti_${library} ${library})
+   set_target_properties(microrti_${library} PROPERTIES EXPORT_NAME ${library})
    microrti_compile_settings(microrti_${library})
    microrti_part_of(microrti_${library} ${_macro})
+   # A program finds the two other libraries next to the one it loads. The RTI library has no other run path,
+   # in the build tree either: the folder of the stand-ins must never be one.
+   set_target_properties(microrti_${library} PROPERTIES BUILD_WITH_INSTALL_RPATH ON)
+   if (APPLE)
+      set_target_properties(microrti_${library} PROPERTIES INSTALL_RPATH "@loader_path" INSTALL_NAME_DIR "@rpath")
+   elseif (UNIX)
+      set_target_properties(microrti_${library} PROPERTIES INSTALL_RPATH "$ORIGIN")
+   endif ()
+   target_compile_features(microrti_${library} INTERFACE cxx_std_14)
 endforeach ()
 
-target_link_libraries(microrti_rti PRIVATE microrti_core_c Threads::Threads)
+target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:microrti_core_c> Threads::Threads)
+# The core is a file, for the linker as for the option -load_hidden.
+set_target_properties(microrti_rti PROPERTIES LINK_DEPENDS "${MICRORTI_CORE_PATH}")
 if (TARGET microrti_core_build)
    add_dependencies(microrti_rti microrti_core_build)
 endif ()
 
-if (BUILD_SHARED_LIBS)
-   foreach (library fedtime authorizer)
-      string(TOUPPER ${library} _macro)
-      add_library(microrti_${library}_standin SHARED standins/${library}.cpp)
-      microrti_compile_settings(microrti_${library}_standin)
-      microrti_part_of(microrti_${library}_standin ${_macro})
-      # The classes of the RTI library the stand-in names are only declared there.
-      target_compile_definitions(microrti_${library}_standin PRIVATE BUILDING_RTI)
-      get_target_property(_name microrti_${library} OUTPUT_NAME)
-      set_target_properties(microrti_${library}_standin PROPERTIES
-         OUTPUT_NAME "${_name}"
-         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins"
-         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins"
-         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins")
-      # By its linker file, not as a target: the folder of the stand-in must not become a run path.
-      target_link_libraries(microrti_rti PRIVATE "$<TARGET_LINKER_FILE:microrti_${library}_standin>")
-      add_dependencies(microrti_rti microrti_${library}_standin)
-      target_link_libraries(microrti_${library} PUBLIC microrti_rti)
-   endforeach ()
-else ()
+if (NOT BUILD_SHARED_LIBS)
+   target_link_libraries(microrti_rti PRIVATE $<INSTALL_INTERFACE:MicroRTI::core>)
    target_link_libraries(microrti_fedtime PUBLIC microrti_rti)
    target_link_libraries(microrti_authorizer PUBLIC microrti_rti)
    target_link_libraries(microrti_rti PUBLIC microrti_fedtime microrti_authorizer)
+   return()
 endif ()
+
+if (WIN32)
+   # The DLL of the core goes where the one of the RTI library goes: $<TARGET_RUNTIME_DLLS:...> of a federate
+   # names it with the three others.
+   target_link_libraries(microrti_rti INTERFACE MicroRTI::core)
+   add_custom_command(TARGET microrti_rti POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MICRORTI_CORE_PATH}" "$<TARGET_FILE_DIR:microrti_rti>"
+      VERBATIM)
+elseif (APPLE)
+   target_link_options(microrti_rti PRIVATE
+      "LINKER:-unexported_symbols_list,${PROJECT_SOURCE_DIR}/cmake/unexported.txt" "LINKER:-dead_strip")
+   set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/unexported.txt")
+else ()
+   target_link_options(microrti_rti PRIVATE
+      "LINKER:--version-script=${PROJECT_SOURCE_DIR}/cmake/exports.map" "LINKER:--gc-sections")
+   set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/exports.map")
+   if (NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+      # A function declared and not written is found here, not in the programs of the users.
+      target_link_options(microrti_rti PRIVATE "LINKER:-z,defs")
+   endif ()
+   # The linker of a federate checks the two other libraries through this one.
+   target_link_options(microrti_rti INTERFACE
+      "$<BUILD_INTERFACE:LINKER:-rpath-link,$<TARGET_FILE_DIR:microrti_rti>>"
+      "$<INSTALL_INTERFACE:LINKER:-rpath-link,$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}>")
+endif ()
+
+foreach (library fedtime authorizer)
+   string(TOUPPER ${library} _macro)
+   add_library(microrti_${library}_standin SHARED standins/${library}.cpp)
+   _microrti_file_name(microrti_${library}_standin ${library})
+   microrti_compile_settings(microrti_${library}_standin)
+   microrti_part_of(microrti_${library}_standin ${_macro})
+   # The classes of the RTI library that a stand-in names must not be exported by it, nor asked of the RTI
+   # library, which is not there yet.
+   target_compile_definitions(microrti_${library}_standin PRIVATE STATIC_RTI)
+   set_target_properties(microrti_${library}_standin PROPERTIES
+      INSTALL_NAME_DIR "@rpath"
+      BUILD_WITH_INSTALL_NAME_DIR ON
+      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins"
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins"
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins")
+   # By its linker file, not as a target: nothing of the package names it.
+   target_link_libraries(microrti_rti PRIVATE "$<BUILD_INTERFACE:$<TARGET_LINKER_FILE:microrti_${library}_standin>>")
+   add_dependencies(microrti_rti microrti_${library}_standin)
+   target_link_libraries(microrti_${library} PUBLIC microrti_rti)
+endforeach ()

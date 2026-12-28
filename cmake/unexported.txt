@@ -1,0 +1,12 @@
+# What the RTI library does not export on macOS, where exports.map is read by no linker: what the compiler makes of
+# the C++ library. The symbols of the core are hidden already (MicroRTICore.cmake). Not a list of what is exported:
+# the linker would re-export through it the two functions this library asks of the other two.
+__ZNSt*
+__ZNKSt*
+__ZSt*
+__ZT[VISTC]St*
+__ZT[VISTC]N[KS]*
+__ZT[hv]*_NSt*
+__ZT[hv]*_NKSt*
+__ZGVNSt*
+___clang_call_terminate
