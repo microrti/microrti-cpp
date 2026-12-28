@@ -42,9 +42,15 @@ def exported(library, symbols):
         table = run(symbols or "dumpbin", "/nologo", "/exports", library)
         return set(re.findall(r"^ +\d+ +[0-9A-F]+ +[0-9A-F]{8} +(\S+)", table, re.M))
     if library.suffix == ".dylib":
-        return {name[1:] for name in run(symbols or "nm", "-gUj", library).split()}
+        table = run(symbols or "nm", "-gUm", library)
+        return {name[1:] for name in re.findall(r"^(?!.*\(indirect\)).* external (\S+)", table, re.M)}
     table = run(symbols or "nm", "-D", "--defined-only", "--format=posix", library)
     return {line.split()[0].split("@")[0] for line in table.splitlines()}
+
+
+def reexported(library, symbols):
+    """The names a library for macOS exports for another one, without the leading underscore."""
+    return {name[1:] for name in re.findall(r"\(indirect\) external (\S+)", run(symbols or "nm", "-gm", library))}
 
 
 def owner(name):
@@ -158,6 +164,11 @@ def main():
                     failures.append("%s exports %s, which is not its own" % (library, name))
                 elif library == "rti" and found[1] in ELSEWHERE:
                     failures.append("rti exports %s, which is of the library %s" % (name, ELSEWHERE[found[1]]))
+        if options.rti.suffix == ".dylib":
+            # Those two functions, for the programs that look for them there (src/CMakeLists.txt), and no other.
+            again, theirs = reexported(options.rti, options.symbols), libraries["fedtime"] | libraries["authorizer"]
+            failures.extend("rti re-exports " + name for name in sorted(again - theirs))
+            failures.extend("rti does not re-export " + name for name in sorted(theirs - again))
         print("%d symbols of rti, %d of fedtime, %d of authorizer"
               % tuple(len(libraries[name]) for name in ("rti", "fedtime", "authorizer")))
     else:

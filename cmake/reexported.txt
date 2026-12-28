@@ -1,0 +1,4 @@
+# The two functions of the logical time and authorization libraries (12.12.1.1) that the RTI library re-exports on
+# macOS (src/CMakeLists.txt).
+__ZN12rti1516_202525LogicalTimeFactoryFactory22makeLogicalTimeFactoryERKNSt3__112basic_stringIwNS1_11char_traitsIwEENS1_9allocatorIwEEEE
+__ZN12rti1516_202524AuthorizerFactoryFactory20getAuthorizerFactoryERKNSt3__112basic_stringIwNS1_11char_traitsIwEENS1_9allocatorIwEEEE

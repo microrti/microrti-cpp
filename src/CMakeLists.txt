@@ -84,7 +84,14 @@ if (WIN32)
       COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MICRORTI_CORE_PATH}" "$<TARGET_FILE_DIR:microrti_rti>"
       VERBATIM)
 elseif (APPLE)
-   target_link_options(microrti_rti PRIVATE "LINKER:-dead_strip")
+   # A program for macOS remembers which library it found each symbol in. One that calls LogicalTimeFactoryFactory
+   # or AuthorizerFactoryFactory itself, linked to an RTI library that has them too, would not start with this one
+   # without the re-export; it finds the libraries of the two all the same, a federation's own included. The other
+   # side of it: such a program linked to this library before the two others starts only with an RTI library that
+   # has the symbols. It links to the two others first to depend on neither.
+   target_link_options(microrti_rti PRIVATE "LINKER:-dead_strip"
+      "LINKER:-reexported_symbols_list,${PROJECT_SOURCE_DIR}/cmake/reexported.txt")
+   set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/reexported.txt")
 else ()
    # nodelete: the core has threads of its own, which must keep their code (native/include/microrti_core.h).
    target_link_options(microrti_rti PRIVATE
