@@ -3,6 +3,7 @@
 #include "core/wire.h"
 
 #include <string>
+#include <vector>
 
 #include "doctest.h"
 
@@ -19,6 +20,18 @@ namespace
    std::string string(Octets octets)
    {
       return std::string(reinterpret_cast<char const*>(octets.data), octets.size);
+   }
+
+   // A field of a message, its length on as few octets as it takes, as protobuf has it.
+   std::string field(int number, std::string const& content)
+   {
+      std::string octets(1, static_cast<char>(number << 3 | 2));
+      std::size_t length = content.size();
+      while (length >= 0x80) {
+         octets += static_cast<char>(length | 0x80);
+         length >>= 7;
+      }
+      return octets + static_cast<char>(length) + content;
    }
 
    // Reads every field with skip().
@@ -101,6 +114,55 @@ TEST_CASE("the writer produces the protobuf wire format")
          CHECK(reader.next() == 0);
       }
    }
+}
+
+TEST_CASE("the length of a nested message is as short as it can be, whatever is before and in it")
+{
+   for (std::size_t const size : {0, 1, 100, 127, 128, 16383, 16384, 2097152}) {
+      for (std::size_t const before : {0, 1, 200, 20000}) {
+         for (std::size_t const after : {0, 1, 300}) {
+            CAPTURE(size);
+            CAPTURE(before);
+            CAPTURE(after);
+            std::string const first(before, 'b');
+            std::string const second(size, 's');
+            std::string const third(after, 'a');
+            Writer writer;
+            std::size_t const outer = writer.begin(1);
+            writer.presentOctets(2, Octets(first));
+            writer.expect(size);
+            std::size_t const inner = writer.begin(3);
+            writer.presentOctets(4, Octets(second));
+            writer.end(inner);
+            writer.presentOctets(5, Octets(third));
+            writer.end(outer);
+            writer.uint32(6, 7);
+            std::string const expected =
+               field(1, field(2, first) + field(3, field(4, second)) + field(5, third)) + "\x30\x07";
+            bool const same = bytes(writer) == expected;
+            CHECK(same);
+         }
+      }
+   }
+}
+
+TEST_CASE("messages nested deeper than any of the Federate Protocol")
+{
+   std::string const filler(20000, 'x');
+   Writer writer;
+   std::vector<std::size_t> marks;
+   for (int depth = 0; depth < 30; ++depth) {
+      marks.push_back(writer.begin(1));
+   }
+   writer.presentOctets(2, Octets(filler));
+   std::string expected = field(2, filler);
+   while (!marks.empty()) {
+      writer.end(marks.back());
+      marks.pop_back();
+      expected = field(1, expected);
+   }
+   bool const same = bytes(writer) == expected;
+   CHECK(same);
 }
 
 TEST_CASE("the reader reads each type")

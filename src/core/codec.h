@@ -48,6 +48,11 @@ namespace microrti
       template <class Map>
       void writeHandleValueMap(Writer& writer, int field, Map const& values)
       {
+         std::size_t size = 0;
+         for (auto const& value : values) {
+            size += value.second.size();
+         }
+         writer.expect(size);
          std::size_t const map = writer.begin(field);
          for (auto const& value : values) {
             std::size_t const pair = writer.begin(1);
