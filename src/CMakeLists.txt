@@ -97,7 +97,11 @@ elseif (APPLE)
    # without the re-export; it finds the libraries of the two all the same, a federation's own included. The other
    # side of it: such a program linked to this library before the two others starts only with an RTI library that
    # has the symbols. It links to the two others first to depend on neither.
+   #
+   # On x86-64 the compiler exports what describes an exception class of the C++ library that the system may not
+   # have (std::bad_function_call before macOS 15.4), from every library that throws it.
    target_link_options(microrti_rti PRIVATE "LINKER:-dead_strip"
+      "LINKER:-unexported_symbol,__ZTINSt3__1*" "LINKER:-unexported_symbol,__ZTSNSt3__1*"
       "LINKER:-reexported_symbols_list,${PROJECT_SOURCE_DIR}/cmake/reexported.txt")
    set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/reexported.txt")
 else ()
