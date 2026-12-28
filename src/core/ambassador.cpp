@@ -67,8 +67,8 @@ namespace microrti
 
          [[noreturn]] void refuseTime(std::wstring const& given, std::wstring const& joined)
          {
-            throw RTIinternalError(L"the argument is of " + given + L", the logical times of the federation execution of " +
-                                   joined);
+            throw RTIinternalError(L"the argument is of " + given +
+                                   L", the logical times of the federation execution of " + joined);
          }
       }
 
@@ -568,7 +568,7 @@ namespace microrti
       std::unique_ptr<LogicalTimeFactory> Ambassador::getTimeFactory() const
       {
          requireJoined();
-         std::unique_ptr<LogicalTimeFactory> factory = LogicalTimeFactoryFactory::makeLogicalTimeFactory(timeName());
+         std::unique_ptr<LogicalTimeFactory> factory(LogicalTimeFactoryFactory::makeLogicalTimeFactory(timeName()));
          if (!factory) {
             // Join found one.
             throw RTIinternalError(L"the logical time library has no factory for " + timeName() + L" any more");

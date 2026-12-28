@@ -306,7 +306,8 @@ TEST_CASE("what a callback throws is told to the RTI and stops nothing else")
    CHECK(responses[0] == "FederateInternalError: broken \xC3\xA9");
    CHECK(responses[1] == "FederateInternalError: ObjectInstanceNotKnown: which one");
    CHECK(responses[2] == "FederateInternalError: standard");
-   CHECK(responses[3] == "FederateInternalError: the federate ambassador threw something that is no exception class");
+   CHECK(responses[3] ==
+            "FederateInternalError: the federate ambassador threw something that is no exception class");
    CHECK(responses[4] == "ok");
 }
 

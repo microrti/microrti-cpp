@@ -334,7 +334,8 @@ namespace tests
       if (type == "LogicalTime" || type == "LogicalTimeInterval") {
          // An HLAinteger64Time, greater than the one before.
          ++count;
-         return onTheWire(1, std::string("\0\0\0\0\0\x01", 6) + static_cast<char>(variant) + static_cast<char>(count));
+         std::string const start("\0\0\0\0\0\x01", 6);
+         return onTheWire(1, start + static_cast<char>(variant) + static_cast<char>(count));
       }
       std::string octets;
       for (Field const& field : message(type).fields) {

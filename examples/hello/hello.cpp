@@ -39,7 +39,8 @@ namespace
                               RegionHandleSet const*) override
       {
          VariableLengthData const& value = parameterValues.at(text);
-         std::cout << "received: " << std::string(static_cast<char const*>(value.data()), value.size()) << std::endl;
+         std::string const words(static_cast<char const*>(value.data()), value.size());
+         std::cout << "received: " << words << std::endl;
          greeted = true;
       }
    };

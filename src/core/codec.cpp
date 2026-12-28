@@ -45,7 +45,8 @@ namespace microrti
       {
          // Through 64 bits: where `unsigned long` has 32, every bound fits.
          std::uint64_t const greatest = 0xFFFFFFFF;
-         return std::uint64_t{bounds.getLowerBound()} <= greatest && std::uint64_t{bounds.getUpperBound()} <= greatest;
+         return std::uint64_t{bounds.getLowerBound()} <= greatest &&
+                std::uint64_t{bounds.getUpperBound()} <= greatest;
       }
 
       void writeRangeBounds(Writer& writer, int field, RangeBounds const& bounds)

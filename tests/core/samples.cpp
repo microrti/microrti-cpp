@@ -25,8 +25,8 @@ namespace tests
                E(FEDERATE_WAITING_FOR_RESTORE_TO_BEGIN), E(FEDERATE_PREPARED_TO_RESTORE), E(FEDERATE_RESTORING),
                E(FEDERATE_WAITING_FOR_FEDERATION_TO_RESTORE))
    ENUMERATORS(SaveFailureReason, E(RTI_UNABLE_TO_SAVE), E(FEDERATE_REPORTED_FAILURE_DURING_SAVE),
-               E(FEDERATE_RESIGNED_DURING_SAVE), E(RTI_DETECTED_FAILURE_DURING_SAVE), E(SAVE_TIME_CANNOT_BE_HONORED),
-               E(SAVE_ABORTED))
+               E(FEDERATE_RESIGNED_DURING_SAVE), E(RTI_DETECTED_FAILURE_DURING_SAVE),
+               E(SAVE_TIME_CANNOT_BE_HONORED), E(SAVE_ABORTED))
    ENUMERATORS(SaveStatus, E(NO_SAVE_IN_PROGRESS), E(FEDERATE_INSTRUCTED_TO_SAVE), E(FEDERATE_SAVING),
                E(FEDERATE_WAITING_FOR_FEDERATION_TO_SAVE))
    ENUMERATORS(ServiceGroup, E(FEDERATION_MANAGEMENT), E(DECLARATION_MANAGEMENT), E(OBJECT_MANAGEMENT),
@@ -106,7 +106,8 @@ namespace tests
       std::vector<std::string> elements;
       for (auto const& execution : report) {
          elements.push_back("{federationExecutionName: " + say(execution.federationExecutionName) +
-                            ", logicalTimeImplementationName: " + say(execution.logicalTimeImplementationName) + "}");
+                            ", logicalTimeImplementationName: " + say(execution.logicalTimeImplementationName) +
+                            "}");
       }
       return sayList("federationExecutionInformation", elements, false);
    }

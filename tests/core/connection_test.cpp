@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include <MicroRTI/EmbeddedRti.h>
 #include <RTI/NullFederateAmbassador.h>
 #include <RTI/RtiConfiguration.h>
 #include <RTI/auth/HLAplainTextPassword.h>
@@ -436,4 +437,26 @@ TEST_CASE("range bounds the Federate Protocol cannot carry are invalid")
    // Any other exception has precedence.
    mock.replyException("RegionNotCreatedByThisFederate", "whose");
    CHECK(raisedBy(set) == "RegionNotCreatedByThisFederate");
+}
+
+TEST_CASE("an EmbeddedRti lets go of its number in the core once, whatever became of the object")
+{
+   std::int64_t const before = mrti_live_embedded();
+   std::int64_t const ambassadors = mrti_live_ambassadors();
+   {
+      microrti::EmbeddedRti first;
+      microrti::EmbeddedRti second;
+      CHECK(mrti_live_embedded() == before + 2);
+      microrti::EmbeddedRti moved(std::move(first));
+      CHECK(mrti_live_embedded() == before + 2);
+      moved = std::move(second);
+      CHECK(mrti_live_embedded() == before + 1);
+      microrti::EmbeddedRti& same = moved;
+      moved = std::move(same);
+      CHECK(mrti_live_embedded() == before + 1);
+      std::unique_ptr<RTIambassador> const rti = moved.createRTIambassador();
+      CHECK(mrti_live_ambassadors() == ambassadors + 1);
+   }
+   CHECK(mrti_live_embedded() == before);
+   CHECK(mrti_live_ambassadors() == ambassadors);
 }

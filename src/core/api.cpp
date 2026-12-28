@@ -41,8 +41,8 @@ namespace rti1516_2025
    ConfigurationResult::ConfigurationResult(bool usedConfiguration, bool usedAddress,
                                             AdditionalSettingsResultCode settingsResultCode,
                                             std::wstring const& text)
-      : configurationUsed(usedConfiguration), addressUsed(usedAddress), additionalSettingsResult(settingsResultCode),
-        message(text)
+      : configurationUsed(usedConfiguration), addressUsed(usedAddress),
+        additionalSettingsResult(settingsResultCode), message(text)
    {
    }
 

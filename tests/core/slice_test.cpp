@@ -26,7 +26,8 @@ namespace
                               VariableLengthData const& userSuppliedTag, TransportationTypeHandle const&,
                               FederateHandle const& producingFederate, RegionHandleSet const*) override
       {
-         interactions.push_back(Received{interactionClass, parameterValues, text(userSuppliedTag), producingFederate});
+         interactions.push_back(
+            Received{interactionClass, parameterValues, text(userSuppliedTag), producingFederate});
       }
    };
 }

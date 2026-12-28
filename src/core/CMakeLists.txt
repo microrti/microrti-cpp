@@ -7,6 +7,7 @@ microrti_add_part(core
    codec.cpp
    conveyed_region.cpp
    delivery.cpp
+   embedded.cpp
    enums.cpp
    failure.cpp
    federate_gate.cpp

@@ -33,8 +33,8 @@ using namespace rti1516_2025;
 namespace
 {
    // The strings of the API are wide: UTF-16 where a wchar_t has 16 bits (Windows), UTF-32 elsewhere.
-   typedef std::conditional<sizeof(wchar_t) == 2, std::codecvt_utf8_utf16<wchar_t>, std::codecvt_utf8<wchar_t>>::type
-      Utf8;
+   typedef std::conditional<sizeof(wchar_t) == 2, std::codecvt_utf8_utf16<wchar_t>,
+                            std::codecvt_utf8<wchar_t>>::type Utf8;
 
    std::wstring wide(std::string const& text)
    {

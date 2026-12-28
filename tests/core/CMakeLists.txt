@@ -15,6 +15,8 @@ target_compile_definitions(test_core_parts PRIVATE MICRORTI_SOURCE_DIR="${PROJEC
 
 # test_core: the public API, linked to the three libraries like a federate, on the RTI inside the process.
 microrti_add_api_test(test_core SOURCES
+   embedded_test.cpp
+   federate.cpp
    slice_test.cpp)
 target_compile_definitions(test_core PRIVATE
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
