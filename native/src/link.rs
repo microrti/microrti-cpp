@@ -117,7 +117,15 @@ pub fn end_connections(limit: Duration) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use microrti_client::proto::call_request;
+    use microrti_client::testing::MockLink;
+    use microrti_client::{CallbackModel, LinkFactory, RtiConfiguration, register_connector};
+
     use super::*;
+    use crate::ambassador::{Ambassador, Source};
+    use crate::ffi::guarded;
 
     /// A link whose close takes until the signal is set.
     struct Slow(Arc<Over>);
@@ -144,13 +152,59 @@ mod tests {
         }
     }
 
+    /// Leads to a scripted link, which counts as one of the network: no embedded RTI has its scheme.
+    struct Scripted(Arc<MockLink>);
+
+    impl LinkFactory for Scripted {
+        fn open(&self, _: &RtiConfiguration) -> Result<Arc<dyn RtiLink>, LinkError> {
+            Ok(Arc::clone(&self.0) as Arc<dyn RtiLink>)
+        }
+    }
+
+    /// A connected ambassador and the number of its callbacks.
+    fn connected(address: &str) -> (Ambassador, Arc<AtomicUsize>) {
+        let count = Arc::<AtomicUsize>::default();
+        let counted = Arc::clone(&count);
+        let deliver = move |_: &[u8], _: Option<&str>| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            None
+        };
+        let ambassador = Ambassador::new(Source::Global);
+        let configuration = RtiConfiguration::new().with_rti_address(address);
+        ambassador.connect(CallbackModel::Immediate, deliver, Some(&configuration), None).unwrap();
+        (ambassador, count)
+    }
+
+    fn list_federations(ambassador: &Ambassador) {
+        let request = call_request::CallRequest::ListFederationExecutionsRequest(Default::default());
+        ambassador.call(CallRequest { call_request: Some(request) }).unwrap();
+    }
+
+    /// Waits for what another thread does.
+    fn eventually(condition: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !condition() {
+            if Instant::now() > deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+
     /// One test for all of it: a process ends only once.
     #[test]
-    fn the_end_of_the_process_waits_for_its_links_up_to_the_limit() {
-        let (never, soon) = (Arc::new(Over::default()), Arc::new(Over::default()));
+    fn the_end_of_the_process_closes_the_links_to_the_network_and_nothing_else() {
+        const LIMIT: Duration = Duration::from_millis(500);
+        let (embedded, embedded_callbacks) = connected("embedded:");
         end_connections(Duration::from_secs(60));
-        assert!(!process_is_ending(), "without a link there is nothing to do");
+        assert!(!process_is_ending(), "without a link to the network there is nothing to do");
+        assert_eq!(embedded.state(), 1);
 
+        let mock = MockLink::new();
+        register_connector("scripted", Scripted(Arc::clone(&mock)));
+        let (network, network_callbacks) = connected("scripted:");
+        let (never, soon) = (Arc::new(Over::default()), Arc::new(Over::default()));
         let stuck = NetworkLink::new(Arc::new(Slow(never))).unwrap();
         let answering = NetworkLink::new(Arc::new(Slow(Arc::clone(&soon)))).unwrap();
         // A close that began before is waited for like the others.
@@ -160,15 +214,34 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             soon.set();
         });
+
+        // All are closed at the same time, for no longer than the limit.
         let start = Instant::now();
-        end_connections(Duration::from_millis(500));
+        end_connections(LIMIT);
         let lasted = start.elapsed();
-        assert!(lasted >= Duration::from_millis(500), "{lasted:?}");
+        assert!(lasted >= LIMIT, "{lasted:?}");
         assert!(lasted < Duration::from_secs(30), "{lasted:?}");
+        assert!(mock.is_closed());
         assert!(answering.closed.is_over());
         assert!(!stuck.closed.is_over());
         before.join().unwrap();
         opener.join().unwrap();
+
+        // The thread that ends the process goes on, any other one is kept, whatever its call has become.
+        let here = Instant::now();
+        assert_eq!(guarded(), 0);
+        assert!(here.elapsed() < LIMIT || start.elapsed() > 2 * LIMIT, "{:?}", here.elapsed());
+        let kept = thread::spawn(move || (guarded(), start.elapsed())).join().unwrap();
+        assert!(kept.1 >= 2 * LIMIT, "{kept:?}");
+
+        // The federate is not told that its connection is lost.
+        assert!(eventually(|| network.state() == 0));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(network_callbacks.load(Ordering::SeqCst), 0);
+
+        // The RTI inside the process still serves its federates.
+        list_federations(&embedded);
+        assert!(eventually(|| embedded_callbacks.load(Ordering::SeqCst) == 1));
 
         // A connection made after that would stay open.
         let closed = Arc::new(Over::default());

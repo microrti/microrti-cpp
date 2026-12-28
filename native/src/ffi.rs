@@ -186,6 +186,13 @@ unsafe fn guard(failure: *mut Buffer, body: impl FnOnce() -> RtiResult<()>) -> i
     FAILED
 }
 
+/// The end of a call as every function has it, for the test of the end of the process.
+#[cfg(test)]
+pub fn guarded() -> i32 {
+    // SAFETY: a null failure is not written.
+    unsafe { guard(std::ptr::null_mut(), || Ok(())) }
+}
+
 /// Runs a function without a failure to report.
 fn quietly(body: impl FnOnce()) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(body)) {
