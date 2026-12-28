@@ -17,6 +17,8 @@
 
 #include <RTI/encoding/HLAextendableVariantRecord.h>
 
+#include <utility>
+
 #include <RTI/VariableLengthData.h>
 
 #include "encoding/variants.h"
@@ -46,11 +48,16 @@ namespace rti1516_2025
    class HLAextendableVariantRecordImplementation : public Constructed
    {
    public:
-      explicit HLAextendableVariantRecordImplementation(DataElement const& prototype) : variants(prototype) {}
+      explicit HLAextendableVariantRecordImplementation(DataElement const& prototype)
+         : variants(prototype, [](DataElement const&, Layout::Alternatives alternatives) {
+              return Layout::extendable(BOUNDARY, std::move(alternatives));
+           })
+      {
+      }
 
       LayoutPtr layout() const override
       {
-         return Layout::extendable(BOUNDARY, variants.layouts());
+         return variants.layout();
       }
 
       void learn(Constructed const& other) override

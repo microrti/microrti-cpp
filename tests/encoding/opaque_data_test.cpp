@@ -36,6 +36,26 @@ TEST_CASE("opaque data is a count and the octets")
    CHECK_FALSE(blank.isSameTypeAs(HLAASCIIstring()));
 }
 
+TEST_CASE("large opaque data, from octets the data object owns or was lent")
+{
+   Octets const content(100000, 'x');
+   HLAopaqueData const sent(content.data(), content.size());
+   VariableLengthData const encoded = sent.encode();
+   CHECK(encoded.size() == 4 + content.size());
+
+   Octets around(1, '!');
+   sent.encodeInto(around);
+   VariableLengthData lent;
+   lent.setDataPointer(around.data() + 1, around.size() - 1);
+   for (VariableLengthData const* data : {&encoded, &static_cast<VariableLengthData const&>(lent)}) {
+      HLAopaqueData received;
+      received.decode(*data);
+      REQUIRE(received.dataLength() == content.size());
+      CHECK(std::memcmp(received.get(), content.data(), content.size()) == 0);
+      CHECK(data->size() == 4 + content.size());
+   }
+}
+
 TEST_CASE("opaque data keeps octets of its own")
 {
    char source[] = "abc";

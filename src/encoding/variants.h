@@ -31,7 +31,10 @@ namespace microrti
       class Variants
       {
       public:
-         explicit Variants(DataElement const& prototype);
+         // Makes the layout of the record from its discriminant and what its alternatives say.
+         typedef LayoutPtr (*Maker)(DataElement const& discriminant, Layout::Alternatives alternatives);
+
+         Variants(DataElement const& prototype, Maker maker);
          Variants(Variants const& rhs);
          Variants& operator=(Variants const&) = delete;
 
@@ -68,8 +71,11 @@ namespace microrti
          // The largest octet boundary of all the alternatives, 1 without any.
          unsigned int boundary() const;
 
-         // What every alternative says of its datatype, and the discriminants declared without one.
-         Layout::Alternatives layouts() const;
+         // What the record says: every alternative of its datatype, and the discriminants declared without one.
+         LayoutPtr layout() const
+         {
+            return _layout != nullptr ? _layout : made();
+         }
 
          // Takes the alternatives and the declarations of another record, without the values.
          void learn(Variants const& other);
@@ -103,12 +109,20 @@ namespace microrti
          Octets keyOf(DataElement const& discriminant) const;
          void insert(DataElement const& discriminant, Slot alternative);
          void replace(DataElement const& discriminant, DataElement const& value, DataElement* lent);
+         LayoutPtr made() const;
 
+         // Makes the layout again after a change of the alternatives or the declarations.
+         void settle();
+
+         Maker const _maker;
          std::unique_ptr<DataElement> const _discriminant;
          Alternatives _alternatives;
          // The discriminants select was given. One that has an alternative, now or later, is known by it.
          std::set<Octets> _declared;
          bool _selected;
+         // Kept while every alternative is a copy, null otherwise: the caller may give its own element variants at
+         // any time. Made when the record changes and not when it is read, which several threads may do at once.
+         LayoutPtr _layout;
       };
    }
 }

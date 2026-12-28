@@ -37,16 +37,17 @@ namespace microrti
 
       Writer::Writer(std::size_t capacity)
       {
-         _content.reserve(capacity);
+         _octets.reserve(ROOM + capacity);
+         _octets.resize(ROOM);
       }
 
       void Writer::varint(std::uint64_t value)
       {
          while (value >= 0x80) {
-            _content.push_back(static_cast<unsigned char>(value | 0x80));
+            _octets.push_back(static_cast<unsigned char>(value | 0x80));
             value >>= 7;
          }
-         _content.push_back(static_cast<unsigned char>(value));
+         _octets.push_back(static_cast<unsigned char>(value));
       }
 
       void Writer::tag(int field, unsigned type)
@@ -98,7 +99,7 @@ namespace microrti
          tag(field, LENGTH_DELIMITED);
          varint(value.size);
          if (value.size != 0) {
-            _content.insert(_content.end(), value.data, value.data + value.size);
+            _octets.insert(_octets.end(), value.data, value.data + value.size);
          }
       }
 
@@ -108,27 +109,39 @@ namespace microrti
          presentOctets(field, Octets(utf8));
       }
 
+      void Writer::expect(std::size_t size)
+      {
+         std::size_t const total = _octets.size() + size + size / 8 + 128;
+         if (total > _octets.capacity()) {
+            _octets.reserve(total);
+         }
+      }
+
       std::size_t Writer::begin(int field)
       {
          tag(field, LENGTH_DELIMITED);
          // One octet for the length; `end` makes room when it takes more.
-         _content.push_back(0);
-         return _content.size();
+         _octets.push_back(0);
+         return _octets.size() - _first;
       }
 
       void Writer::end(std::size_t mark)
       {
-         std::uint64_t length = _content.size() - mark;
+         std::uint64_t length = _octets.size() - _first - mark;
          std::size_t const more = varintSize(length) - 1;
-         if (more != 0) {
-            _content.insert(_content.begin() + static_cast<std::ptrdiff_t>(mark), more, 0);
+         if (more <= _first && mark < length) {
+            // What is before the content is shorter than the content, most often by far: that is what moves.
+            std::memmove(&_octets[_first - more], &_octets[_first], mark);
+            _first -= more;
+         } else {
+            _octets.insert(_octets.begin() + static_cast<std::ptrdiff_t>(_first + mark), more, 0);
          }
-         std::size_t position = mark - 1;
+         std::size_t position = _first + mark - 1;
          while (length >= 0x80) {
-            _content[position++] = static_cast<unsigned char>(length | 0x80);
+            _octets[position++] = static_cast<unsigned char>(length | 0x80);
             length >>= 7;
          }
-         _content[position] = static_cast<unsigned char>(length);
+         _octets[position] = static_cast<unsigned char>(length);
       }
 
       // ---- Reader ----

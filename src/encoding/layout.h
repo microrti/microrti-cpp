@@ -54,6 +54,12 @@ namespace microrti
             return _boundary;
          }
 
+         // True if the octet boundary is all there is to say.
+         bool isValue() const
+         {
+            return _kind == VALUE;
+         }
+
          // The largest octet boundary of the alternatives.
          unsigned int alternativeBoundary() const
          {
@@ -61,7 +67,11 @@ namespace microrti
          }
 
          // Null if this does not say it.
-         LayoutPtr part(std::size_t index) const;
+         LayoutPtr part(std::size_t index) const
+         {
+            return index < _parts.size() ? _parts[index] : LayoutPtr();
+         }
+
          LayoutPtr alternative(Octets const& discriminant) const;
 
          // True if the place of an element is known, and that of its parts.
@@ -129,8 +139,20 @@ namespace microrti
       {
       public:
          // Nothing is handed to a null part, one that is not a constructed element. `layout` must outlive this.
-         Handed(Constructed const* part, LayoutPtr const& layout);
-         ~Handed();
+         Handed(Constructed const* part, LayoutPtr const& layout) : _part(part), _layout(layout), _outer(nullptr)
+         {
+            if (part != nullptr) {
+               begin();
+            }
+         }
+
+         ~Handed()
+         {
+            if (_part != nullptr) {
+               end();
+            }
+         }
+
          Handed(Handed const&) = delete;
          Handed& operator=(Handed const&) = delete;
 
@@ -138,9 +160,12 @@ namespace microrti
          static LayoutPtr to(Constructed const& element);
 
       private:
+         void begin();
+         void end();
+
          Constructed const* const _part;
          LayoutPtr const& _layout;
-         Handed const* const _outer;
+         Handed const* _outer;
       };
    }
 }

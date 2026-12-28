@@ -71,9 +71,9 @@ MicroRTI, inside the process and as a server, next to federates written in Rust,
 | Encoding | The depth of nested elements is not limited: it comes from the type the federate builds, and the octets received cannot add to it. | not tested |
 | `HLAother` (1516.2 4.14.8, 4.14.10.2) | The API has no way to name the alternative of the enumerators that are not listed, and the library adds none. | [a variant record refuses a discriminant it does not know, and the fields after it are not misread](../tests/encoding/variant_records_test.cpp) |
 | Evoke Callback | Two threads that evoke the callbacks of one ambassador take turns, even with a minimum time of zero. | not tested |
-| Two ambassadors | Two callbacks in progress on two threads, each of which ends the connection of the other's ambassador, wait for each other for ever (see the life of an ambassador). | not tested |
+| Two ambassadors | Where callbacks in progress end the connection of each other's ambassador, or disable each other's callbacks, in a circle, the last to call returns while the callback of the other ambassador is still in progress: the federate ambassador of that one must live until its callback returns. | [callbacks that end each other's connection in a circle, or disable each other's callbacks, all return](../tests/core/circle_test.cpp), [the server vanishes, and each Connection Lost ends the connection of the next federate](../tests/core/circle_test.cpp) |
 | Time limit | A service waits for the answer of the RTI without a time limit of its own. | not tested |
-| End of the process | A process that ends without the destructor of a connected ambassador does not tell the RTI, which over the network may keep the federate joined until the session times out (12.13). | not tested |
+| End of the process | A process that ends by a signal, `abort`, `_Exit` or `quick_exit` with a connected ambassador does not tell the RTI, which over the network may keep the federate joined until the session times out (12.13). One that ends by `std::exit` or by returning from `main` ends its connections, in two seconds at most ([the scenarios](../tests/core/exit_program.cpp)). With static libraries on macOS, that comes before the destruction of the objects at namespace scope whose constructor made no RTI ambassador. | not tested |
 
 ## What the library adds to the standard API
 

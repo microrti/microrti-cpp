@@ -6,6 +6,8 @@
 
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 
 #include <RTI/RangeBounds.h>
 #include <RTI/Typedefs.h>
@@ -48,6 +50,11 @@ namespace microrti
       template <class Map>
       void writeHandleValueMap(Writer& writer, int field, Map const& values)
       {
+         std::size_t size = 0;
+         for (auto const& value : values) {
+            size += value.second.size();
+         }
+         writer.expect(size);
          std::size_t const map = writer.begin(field);
          for (auto const& value : values) {
             std::size_t const pair = writer.begin(1);
@@ -118,8 +125,12 @@ namespace microrti
                }
             }
             // The RTI sends the handles in their order: the place is found at once.
-            values.emplace_hint(values.end(), handle, rti1516_2025::VariableLengthData())
-               ->second.setData(value.data, value.size);
+            auto const place = values.emplace_hint(values.end(), std::piecewise_construct,
+                                                   std::forward_as_tuple(handle), std::forward_as_tuple());
+            // A copy, though the message outlives the callback and its octets could be lent. They lie at any
+            // address there. No alignment is promised (12.12.6.4), but there are federates that cast `data()` to a
+            // type of theirs, which the copy makes safe, and only large values would gain from lending.
+            place->second.setData(value.data, value.size);
          }
          return values;
       }

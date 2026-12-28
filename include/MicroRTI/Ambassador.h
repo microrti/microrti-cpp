@@ -20,9 +20,14 @@ namespace microrti
    // ambassador: no other callback is delivered then. Elsewhere it waits for the callback in progress, and for a
    // Connect or a Disconnect of another thread. The ambassador may connect again afterwards.
    //
-   // The destructor of an RTI ambassador does the same. Two callbacks in progress on two threads, each of which
-   // ends the connection of the other's ambassador, wait for each other for ever: leave the end of the other
-   // connections to a thread that delivers no callback.
+   // The destructor of an RTI ambassador does the same.
+   //
+   // When callbacks in progress on several threads each end the connection of another one's ambassador (with this
+   // function, the destructor or Disconnect) and would wait for each other in a circle, the last to call does not
+   // wait. The connection is over when the call returns and no other callback is delivered, but the callback in
+   // progress goes on: its federate ambassador must live until that callback has returned. Disable Callbacks does
+   // not wait in such a circle either. This is what happens when an RTI vanishes and the Connection Lost of each
+   // federate destroys the ambassador of the other.
    RTI_EXPORT void closeConnection(rti1516_2025::RTIambassador& ambassador);
 
    // Whether the ambassador is connected to an RTI. Also notices a fault of the connection, which the federate

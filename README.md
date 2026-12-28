@@ -161,11 +161,16 @@ In short; every choice, with its clause, its reason and its test, is in
 
 ## Limits
 
-* A process that ends without the destructor of a connected ambassador (`std::exit` with the ambassador in a local
-  variable, a signal) does not tell the RTI: an RTI reached over the network may keep the federate joined until the
-  session times out, as for a connection that may come back (12.13).
-* Two callbacks in progress on two threads, each of which ends the connection of the other's ambassador, wait for
-  each other for ever. End the other connections from a thread that delivers no callback.
+* A process that ends by `std::exit`, or by returning from `main`, with a connected ambassador left ends its
+  connections to the RTIs of the network once the static objects of the federate are destroyed, in two seconds at
+  most; the RTI resigns the federate with its Automatic Resign Directive. A signal, `abort`, `_Exit` or `quick_exit`
+  tells it nothing: it may keep the federate joined until the session times out, as for a connection that may come
+  back (12.13).
+* With static libraries on macOS, an object at namespace scope whose constructor made no RTI ambassador is destroyed
+  after that: too late for a Resign of its own.
+* Callbacks in progress on several threads that end the connection of each other's ambassador, or disable each
+  other's callbacks, do not wait for each other in a circle: the last to call returns while the callback of the
+  other ambassador is still in progress. The federate ambassador of that one must live until its callback returns.
 * Two threads that evoke callbacks of one ambassador at once take turns: the second waits for the first to return,
   even with a minimum time of zero.
 * A service waits for the answer of the RTI without a time limit of its own.

@@ -43,10 +43,41 @@ namespace microrti
       // Refuses unless `length` octets can be read at `index` of `size` octets.
       void need(std::size_t size, std::size_t index, std::size_t length);
 
-      // The `size` low octets of `bits`, most significant first if `bigEndian`.
-      void appendBits(Octets& buffer, std::uint64_t bits, unsigned int size, bool bigEndian);
-      std::uint64_t readBits(Octet const* data, std::size_t size, std::size_t index, unsigned int length,
-                             bool bigEndian);
+      // The octets of an unsigned number at an address, most significant first if `bigEndian`. Defined here, where
+      // the compiler knows the size: it makes one load or store of the loop.
+      template <class Bits> void putBits(Octet* to, Bits bits, bool bigEndian)
+      {
+         for (unsigned int i = 0; i < sizeof(Bits); ++i) {
+            unsigned int const shift = 8 * (bigEndian ? sizeof(Bits) - 1 - i : i);
+            to[i] = static_cast<Octet>(static_cast<unsigned char>(bits >> shift));
+         }
+      }
+
+      template <class Bits> Bits getBits(Octet const* from, bool bigEndian)
+      {
+         std::uint64_t bits = 0;
+         for (unsigned int i = 0; i < sizeof(Bits); ++i) {
+            unsigned int const shift = 8 * (bigEndian ? sizeof(Bits) - 1 - i : i);
+            bits |= static_cast<std::uint64_t>(static_cast<unsigned char>(from[i])) << shift;
+         }
+         return static_cast<Bits>(bits);
+      }
+
+      // The same at the end of a buffer.
+      template <class Bits> void appendBits(Octets& buffer, Bits bits, bool bigEndian)
+      {
+         std::size_t const at = buffer.size();
+         buffer.resize(at + sizeof(Bits));
+         putBits(&buffer[at], bits, bigEndian);
+      }
+
+      // The same at an index of `size` octets, checked.
+      template <class Bits>
+      Bits readBits(Octet const* data, std::size_t size, std::size_t index, bool bigEndian)
+      {
+         need(size, index, sizeof(Bits));
+         return getBits<Bits>(data + index, bigEndian);
+      }
 
       // An element count, an HLAinteger32BE (4.14.10.5). readCount refuses a negative count, and one above the
       // octets left: each element takes at least one.

@@ -17,6 +17,7 @@
 
 #include "core/ambassador.h"
 #include "core/failure.h"
+#include "core/process_end.h"
 #include "foundation/text.h"
 
 namespace rti1516_2025
@@ -83,6 +84,7 @@ namespace rti1516_2025
                                 std::to_wstring(mrti_abi_version()) + L" instead of " +
                                 std::to_wstring(MRTI_ABI_VERSION));
       }
+      closeConnectionsAtExit();
       CoreBuffer failure;
       std::int64_t id = 0;
       check(mrti_ambassador_new(&id, failure.out()), failure);

@@ -65,6 +65,29 @@ namespace microrti
             return owned() ? _said : withHint(saidByElement(), _said);
          }
 
+         // True if a copy says this very layout, as all numbers of one size do: they have nothing to put together.
+         bool says(LayoutPtr const& layout) const
+         {
+            return owned() && _said == layout;
+         }
+
+         // Keeps the layout of the array instead of that of a copy if both say the same, for says() to see it.
+         void share(LayoutPtr const& layout)
+         {
+            if (owned() && !says(layout) && united(_said, layout) == _said && united(layout, _said) == layout) {
+               _said = layout;
+            }
+         }
+
+         // The octet boundary of a part that has nothing else to say of its datatype, 0 for any other.
+         unsigned int plainBoundary() const
+         {
+            if (owned()) {
+               return _said->isValue() ? _said->boundary() : 0;
+            }
+            return _constructed == nullptr && _said == nullptr ? Layout::value(_at->getOctetBoundary())->boundary() : 0;
+         }
+
          // False if `value` is of another datatype than the element that is here. The isSameTypeAs of the templates
          // compares the class alone.
          bool accepts(DataElement const& value) const

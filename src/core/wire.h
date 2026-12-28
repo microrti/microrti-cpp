@@ -52,6 +52,9 @@ namespace microrti
          void presentOctets(int field, Octets value);
          void presentText(int field, std::wstring const& value);
 
+         // Makes room for `size` octets at once, and for the handles and the fields around them.
+         void expect(std::size_t size);
+
          // A nested message: what is written between `begin` and `end` is its content. `end` takes what `begin`
          // returned.
          std::size_t begin(int field);
@@ -59,14 +62,22 @@ namespace microrti
 
          Octets content() const
          {
-            return Octets(_content.data(), _content.size());
+            return Octets(_octets.data() + _first, _octets.size() - _first);
          }
 
       private:
          void tag(int field, unsigned type);
          void varint(std::uint64_t value);
 
-         std::vector<unsigned char> _content;
+         // The message begins at `_first`. The octets in front of it are room for the lengths of nested messages:
+         // a length is known once the content is written, and a large content should not move to make place for it.
+         // What `begin` returns counts from `_first`, so it holds when the message grows on that side.
+         enum : std::size_t
+         {
+            ROOM = 16
+         };
+         std::vector<unsigned char> _octets;
+         std::size_t _first = ROOM;
       };
 
       // Reads one message, field after field:

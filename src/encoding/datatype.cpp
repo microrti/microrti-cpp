@@ -2,6 +2,7 @@
 
 #include "encoding/datatype.h"
 
+#include <typeinfo>
 #include <utility>
 
 #include <RTI/encoding/BasicDataElements.h>
@@ -22,8 +23,31 @@ namespace microrti
             return dynamic_cast<Element const*>(&element) != nullptr;
          }
 
+         // True if `type` is one of these classes itself, not one derived from it.
+         template <class... Elements> bool isOneOf(std::type_info const& type)
+         {
+            bool found = false;
+            int const each[] = {(found = found || type == typeid(Elements), 0)...};
+            static_cast<void>(each);
+            return found;
+         }
+
+         // Most elements are of these. To see it takes much less than the casts below, which all fail for them.
+         bool isBasic(DataElement const& element)
+         {
+            return isOneOf<HLAfloat64BE, HLAinteger32BE, HLAfloat32BE, HLAinteger64BE, HLAinteger16BE, HLAoctet,
+                           HLAbyte, HLAboolean, HLAunicodeString, HLAASCIIstring, HLAASCIIchar, HLAunicodeChar,
+                           HLAoctetPairBE, HLAunsignedInteger16BE, HLAunsignedInteger32BE, HLAunsignedInteger64BE,
+                           HLAfloat32LE, HLAfloat64LE, HLAinteger16LE, HLAinteger32LE, HLAinteger64LE,
+                           HLAoctetPairLE, HLAunsignedInteger16LE, HLAunsignedInteger32LE,
+                           HLAunsignedInteger64LE>(typeid(element));
+         }
+
          Constructed* implementationIn(DataElement const& element)
          {
+            if (isBasic(element)) {
+               return nullptr;
+            }
             if (auto const* const record = dynamic_cast<HLAfixedRecord const*>(&element)) {
                return implementationOf(*record);
             }

@@ -25,6 +25,20 @@ namespace rti1516_2025
    public:
       LayoutPtr layout() const override
       {
+         // Most records have no variants in them: no list of the fields is made for those.
+         unsigned int boundary = 1;
+         for (Slot const& field : fields) {
+            unsigned int const plain = field.plainBoundary();
+            if (plain == 0) {
+               return ofFields();
+            }
+            boundary = std::max(boundary, plain);
+         }
+         return Layout::value(boundary);
+      }
+
+      LayoutPtr ofFields() const
+      {
          Layout::Parts parts;
          parts.reserve(fields.size());
          for (Slot const& field : fields) {

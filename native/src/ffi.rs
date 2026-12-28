@@ -33,8 +33,10 @@ use microrti_client::{
 use prost::Message;
 
 use crate::ambassador::{AMBASSADORS, Ambassador, Source};
-use crate::embedded::{EMBEDDED, is_shared, shared};
-use crate::ending::{delivering, thread_data_is_gone};
+use crate::embedded::{self, EMBEDDED, is_shared, shared};
+use crate::ending::{delivering, hold_back, thread_data_is_gone};
+use crate::link::end_connections;
+use crate::waiting::Wait;
 
 /// `MRTI_ABI_VERSION` of the header this file implements.
 pub const ABI_VERSION: u32 = 1;
@@ -172,7 +174,9 @@ fn run(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> {
 /// # Safety
 /// See the documentation of the module.
 unsafe fn guard(failure: *mut Buffer, body: impl FnOnce() -> RtiResult<()>) -> i32 {
-    let (name, details) = match run(body) {
+    let result = run(body);
+    hold_back();
+    let (name, details) = match result {
         Ok(Ok(())) => return OK,
         Ok(Err(error)) => (error.kind.name().to_owned(), error.message),
         Err(payload) => (ExceptionKind::RTIinternalError.name().to_owned(), panic_text(payload)),
@@ -180,6 +184,13 @@ unsafe fn guard(failure: *mut Buffer, body: impl FnOnce() -> RtiResult<()>) -> i
     // SAFETY: promised by the caller of this function.
     unsafe { fill(failure, format!("{name}\n{details}").into_bytes()) };
     FAILED
+}
+
+/// The end of a call as every function has it, for the test of the end of the process.
+#[cfg(test)]
+pub fn guarded() -> i32 {
+    // SAFETY: a null failure is not written.
+    unsafe { guard(std::ptr::null_mut(), || Ok(())) }
 }
 
 /// Runs a function without a failure to report.
@@ -292,6 +303,12 @@ pub unsafe extern "C" fn mrti_hla_version(version: *mut Buffer, failure: *mut Bu
     }
 }
 
+/// `mrti_end_connections`
+#[unsafe(no_mangle)]
+pub extern "C" fn mrti_end_connections(limit: f64) {
+    quietly(|| end_connections(seconds(limit)));
+}
+
 // ---- RTI ambassadors ----
 
 /// `mrti_ambassador_new`
@@ -325,19 +342,21 @@ pub unsafe extern "C" fn mrti_ambassador_new_embedded(
 #[unsafe(no_mangle)]
 pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
     let Some(ambassador) = AMBASSADORS.remove(ambassador) else { return };
-    // Close first: another thread inside a function of this ambassador shares it, and dropping it here
-    // would neither end the connection nor wait for the callback in progress.
-    let within = ambassador.delivering_here();
-    let end = move || {
-        ambassador.end();
-        drop(ambassador);
-    };
+    // `end` closes first: another thread inside a function of this ambassador shares it, and dropping it
+    // here would neither end the connection nor wait for the callback in progress.
     if !thread_data_is_gone() {
-        quietly(end);
-    } else if let Ok(thread) = thread::Builder::new().spawn(end)
+        return quietly(|| {
+            ambassador.end();
+            drop(ambassador);
+        });
+    }
+    let within = ambassador.within_callback();
+    let connections = ambassador.connections();
+    if let Ok(thread) = thread::Builder::new().spawn(move || ambassador.end())
         && !within
+        && let Some(_wait) = Wait::begin(connections)
     {
-        // Within a callback that called `exit`, there is no end of it to wait for.
+        // A callback that called `exit` never returns: nobody waits for it, here or in a circle.
         let _ = thread.join();
     }
 }
@@ -706,7 +725,7 @@ pub unsafe extern "C" fn mrti_embedded_register(embedded: i64, scheme: Input, fa
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
-            EMBEDDED.get(embedded)?.register(text(scheme.optional(), "the address scheme")?);
+            embedded::register(&*EMBEDDED.get(embedded)?, text(scheme.optional(), "the address scheme")?);
             Ok(())
         })
     }
@@ -724,7 +743,7 @@ pub unsafe extern "C" fn mrti_embedded_unregister(
     unsafe {
         guard(failure, || {
             let scheme = text(scheme.optional(), "the address scheme")?;
-            put(removed, i32::from(EMBEDDED.get(embedded)?.unregister(scheme)));
+            put(removed, i32::from(embedded::unregister(&*EMBEDDED.get(embedded)?, scheme)));
             Ok(())
         })
     }

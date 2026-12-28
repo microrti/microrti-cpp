@@ -98,11 +98,6 @@ namespace microrti
          return LayoutPtr(new Layout(CONTRADICTION, 1, Parts(), Alternatives(), index));
       }
 
-      LayoutPtr Layout::part(std::size_t index) const
-      {
-         return index < _parts.size() ? _parts[index] : LayoutPtr();
-      }
-
       LayoutPtr Layout::alternative(Octets const& discriminant) const
       {
          Alternatives::const_iterator const found = _alternatives.find(discriminant);
@@ -188,19 +183,15 @@ namespace microrti
          return LayoutPtr(new Layout(left->_kind, left->_own, std::move(parts), std::move(alternatives)));
       }
 
-      Handed::Handed(Constructed const* part, LayoutPtr const& layout)
-         : _part(part), _layout(layout), _outer(part == nullptr ? nullptr : handed)
+      void Handed::begin()
       {
-         if (part != nullptr) {
-            handed = this;
-         }
+         _outer = handed;
+         handed = this;
       }
 
-      Handed::~Handed()
+      void Handed::end()
       {
-         if (_part != nullptr) {
-            handed = _outer;
-         }
+         handed = _outer;
       }
 
       LayoutPtr Handed::to(Constructed const& element)
