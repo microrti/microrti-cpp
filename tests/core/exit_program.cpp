@@ -24,6 +24,21 @@
 
 #include "core/system.h"
 
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define TESTS_THREAD_SANITIZER
+#endif
+#elif defined(__SANITIZE_THREAD__)
+#define TESTS_THREAD_SANITIZER
+#endif
+#ifdef TESTS_THREAD_SANITIZER
+// These processes leave threads behind on purpose. The report of that, inside `exit`, can also block for ever.
+extern "C" __attribute__((visibility("default"), used)) char const* __tsan_default_options()
+{
+   return "report_thread_leaks=0";
+}
+#endif
+
 using namespace rti1516_2025;
 
 namespace

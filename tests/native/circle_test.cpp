@@ -14,6 +14,9 @@
 
 using namespace core;
 
+// What a callback uses is declared before the ambassadors, whose end waits for it. Within a callback `require`
+// takes the place of REQUIRE, whose exception must not enter the core.
+
 namespace
 {
    std::string disable(int64_t id)
@@ -118,7 +121,8 @@ namespace
    {
       int64_t const before = mrti_live_ambassadors();
       std::vector<std::unique_ptr<Member>> members;
-      Meeting meeting(size);
+      // This thread too: it has to be done with the ambassadors before one of them is freed.
+      Meeting meeting(size + 1);
       for (size_t i = 0; i < size; ++i) {
          members.emplace_back(new Member);
          members[i]->id = newMock();
@@ -148,6 +152,7 @@ namespace
             member->evoker.reset(new Evoker(member->id));
          }
       }
+      meeting.arrive();
       size_t early = 0;
       for (auto const& member : members) {
          require(member->done.wait(), "a circle of callbacks");
@@ -182,27 +187,6 @@ namespace
       CHECK(mrti_live_ambassadors() == before);
    }
 
-   // Two ambassadors with a callback in progress each, on threads of the core.
-   struct Pair
-   {
-      Receiver first;
-      Receiver second;
-      Ambassador one{newMock()};
-      Ambassador two{newMock()};
-      Signal oneDone;
-      Signal twoDone;
-
-      void begin()
-      {
-         REQUIRE(one.connect(MRTI_IMMEDIATE, first) == "");
-         REQUIRE(two.connect(MRTI_IMMEDIATE, second) == "");
-         REQUIRE(one.push(federationSaved) == "");
-         REQUIRE(two.push(federationSaved) == "");
-         require(oneDone.wait(), "the first callback");
-         require(twoDone.wait(), "the second callback");
-      }
-   };
-
    // Long enough for the other callback to begin to wait. Were it not, the roles would change: no harm.
    void grace()
    {
@@ -233,7 +217,7 @@ TEST_CASE("the callbacks of a lost connection that end each other's ambassador a
          CAPTURE(size);
          CAPTURE(name);
          std::vector<std::unique_ptr<Member>> members;
-         Meeting meeting(size);
+         Meeting meeting(size + 1);
          for (size_t i = 0; i < size; ++i) {
             members.emplace_back(new Member);
             members[i]->id = newMock();
@@ -253,6 +237,7 @@ TEST_CASE("the callbacks of a lost connection that end each other's ambassador a
             Buffer failure;
             REQUIRE(mrti_mock_lose_connection(member->id, lend("the RTI vanished"), failure) == MRTI_OK);
          }
+         meeting.arrive();
          for (auto const& member : members) {
             require(member->done.wait(), "a circle of lost connections");
             CHECK(member->outcome == "");
@@ -272,15 +257,15 @@ TEST_CASE("without a circle a callback still waits for the one of another ambass
 {
    for (auto const& function : waiting) {
       CAPTURE(function.first);
-      Receiver receiver;
-      Receiver other;
-      Ambassador rti(newMock());
-      Ambassador busy(newMock());
       Signal begun;
       Signal go;
       Signal done;
       std::atomic<bool> returned{false};
       bool inProgress = true;
+      Receiver receiver;
+      Receiver other;
+      Ambassador rti(newMock());
+      Ambassador busy(newMock());
       other.during = [&](std::string const&) {
          begun.set();
          go.wait();
@@ -309,62 +294,67 @@ TEST_CASE("without a circle a callback still waits for the one of another ambass
 
 TEST_CASE("a disconnect that the RTI refuses, or a disable during a save, says so in a circle too")
 {
-   Pair pair;
    std::string refused;
    std::string saving;
    Signal saveBegun;
+   Signal oneDone;
+   Signal twoDone;
+   Receiver first;
+   Receiver second;
+   Ambassador one(newMock());
+   Ambassador two(newMock());
    Buffer failure;
-   pair.first.during = [&](std::string const& request) {
+   first.during = [&](std::string const& request) {
       if (alternative(request) == initiateFederateSave) {
          saveBegun.set();
          return std::string();
       }
-      REQUIRE(pair.second.waitFor(1));
-      Rti(pair.two.id).close();
-      pair.oneDone.set();
+      require(second.waitFor(1), "the other callback");
+      Rti(two.id).close();
+      oneDone.set();
       return std::string();
    };
-   pair.second.during = [&](std::string const&) {
-      REQUIRE(pair.first.waitFor(2));
+   second.during = [&](std::string const&) {
+      require(first.waitFor(2), "the other callback");
       grace();
-      refused = Rti(pair.one.id).disconnect();
-      saving = disable(pair.one.id);
-      pair.twoDone.set();
+      refused = Rti(one.id).disconnect();
+      saving = disable(one.id);
+      twoDone.set();
       return std::string();
    };
-   REQUIRE(pair.one.connect(MRTI_IMMEDIATE, pair.first) == "");
-   REQUIRE(pair.one.join("one", "Saved") == "");
-   REQUIRE(pair.one.push(initiateFederateSave, field(1, "label")) == "");
+   REQUIRE(one.connect(MRTI_IMMEDIATE, first) == "");
+   REQUIRE(one.join("one", "Saved") == "");
+   REQUIRE(one.push(initiateFederateSave, field(1, "label")) == "");
    REQUIRE(saveBegun.wait());
-   REQUIRE(mrti_mock_push_exception(pair.one.id, lend("FederateIsExecutionMember"), lend("joined"), failure)
+   REQUIRE(mrti_mock_push_exception(one.id, lend("FederateIsExecutionMember"), lend("joined"), failure)
            == MRTI_OK);
-   REQUIRE(pair.two.connect(MRTI_IMMEDIATE, pair.second) == "");
-   REQUIRE(pair.one.push(announceSynchronizationPoint, field(1, "point")) == "");
-   REQUIRE(pair.two.push(announceSynchronizationPoint, field(1, "point")) == "");
-   require(pair.oneDone.wait(), "the first callback");
-   require(pair.twoDone.wait(), "the second callback");
+   REQUIRE(two.connect(MRTI_IMMEDIATE, second) == "");
+   REQUIRE(one.push(announceSynchronizationPoint, field(1, "point")) == "");
+   REQUIRE(two.push(announceSynchronizationPoint, field(1, "point")) == "");
+   require(oneDone.wait(), "the first callback");
+   require(twoDone.wait(), "the second callback");
    CHECK(refused == "FederateIsExecutionMember");
    CHECK(saving == "SaveInProgress");
    // Neither changed anything: the connection goes on.
-   REQUIRE(pair.one.push(federationSaved) == "");
-   CHECK(pair.first.waitFor(3));
-   CHECK(pair.one.state() == 2);
+   REQUIRE(one.push(federationSaved) == "");
+   CHECK(first.waitFor(3));
+   CHECK(one.state() == 2);
 }
 
 TEST_CASE("an evoke function and a Connect that would close a circle do not wait")
 {
    std::string evoked = "not done";
    std::string connected = "not done";
+   Signal oneDone;
+   Signal twoDone;
    Receiver third;
    Receiver first;
    Receiver second;
    Ambassador one(newMock());
    Ambassador two(newMock());
-   Signal oneDone;
-   Signal twoDone;
    // `one` is delivered by this thread, which evokes.
    first.during = [&](std::string const&) {
-      REQUIRE(second.waitFor(1));
+      require(second.waitFor(1), "the other callback");
       grace();
       Rti other(two.id);
       evoked = other.evoke(1e9);
@@ -373,7 +363,7 @@ TEST_CASE("an evoke function and a Connect that would close a circle do not wait
       return std::string();
    };
    second.during = [&](std::string const&) {
-      REQUIRE(first.waitFor(1));
+      require(first.waitFor(1), "the other callback");
       Rti(two.id).close();
       Rti(one.id).close();
       twoDone.set();
@@ -399,23 +389,23 @@ TEST_CASE("an evoke function and a Connect that would close a circle do not wait
 TEST_CASE("the callback that is waited for may be evoked by the one that waits")
 {
    // The callback of `one` evokes `two`, whose callback closes `three`, whose callback closes `one`.
+   Signal done[2];
    Receiver receivers[3];
    Ambassador one(newMock());
    Ambassador two(newMock());
    Ambassador three(newMock());
-   Signal done[2];
    receivers[0].during = [&](std::string const&) {
       Rti(two.id).evoke(60);
       return std::string();
    };
    receivers[1].during = [&](std::string const&) {
-      REQUIRE(receivers[2].waitFor(1));
+      require(receivers[2].waitFor(1), "the other callback");
       Rti(three.id).close();
       done[0].set();
       return std::string();
    };
    receivers[2].during = [&](std::string const&) {
-      REQUIRE(receivers[1].waitFor(1));
+      require(receivers[1].waitFor(1), "the other callback");
       Rti(one.id).close();
       done[1].set();
       return std::string();
@@ -443,13 +433,13 @@ TEST_CASE("a circle through a thread that waits for its turn to end the same con
          continue;
       }
       CAPTURE(ending.first);
+      Signal go;
+      Signal done;
+      Signal otherDone;
       Receiver receiver;
       Receiver other;
       Ambassador rti(newMock());
       Ambassador busy(newMock());
-      Signal go;
-      Signal done;
-      Signal otherDone;
       other.during = [&](std::string const&) {
          go.wait();
          Rti(rti.id).close();
