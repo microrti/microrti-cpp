@@ -17,6 +17,7 @@ target_compile_definitions(test_core_parts PRIVATE MICRORTI_SOURCE_DIR="${PROJEC
 microrti_add_api_test(test_core SOURCES
    embedded_test.cpp
    federate.cpp
+   federation_test.cpp
    fom_designator_test.cpp
    network_test.cpp
    slice_test.cpp

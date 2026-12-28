@@ -24,11 +24,9 @@ namespace
 
    void connect(Federate& federate, std::wstring const& address, std::wstring const& settings = L"")
    {
-      ConfigurationResult const result =
-         federate.rti->connect(federate.events, federate.model,
-                               RtiConfiguration::createConfiguration().withRtiAddress(address).withAdditionalSettings(
-                                  settings));
-      CHECK(result.addressUsed);
+      RtiConfiguration const configuration =
+         RtiConfiguration::createConfiguration().withRtiAddress(address).withAdditionalSettings(settings);
+      CHECK(federate.rti->connect(federate.events, federate.model, configuration).addressUsed);
    }
 
    // A federate that gives a lost server up at once.
@@ -132,10 +130,10 @@ TEST_CASE("an RTI that cannot be reached is a failure of the connection")
    Events events;
    std::unique_ptr<RTIambassador> const rti = makeAmbassador();
    std::wstring const nobody = L"tcp://127.0.0.1:" + std::to_wstring(closedPort());
-   CHECK_THROWS_AS(rti->connect(events, HLA_EVOKED,
-                                RtiConfiguration::createConfiguration().withRtiAddress(nobody).withAdditionalSettings(
-                                   L"FED_TIMEOUT_CONNECT=2")),
-                   ConnectionFailed);
+   RtiConfiguration const configuration =
+      RtiConfiguration::createConfiguration().withRtiAddress(nobody).withAdditionalSettings(
+         L"FED_TIMEOUT_CONNECT=2");
+   CHECK_THROWS_AS(rti->connect(events, HLA_EVOKED, configuration), ConnectionFailed);
    CHECK_FALSE(microrti::isConnected(*rti));
    CHECK_THROWS_AS(rti->createFederationExecution(L"Nowhere", fom("Fleet.xml")), NotConnected);
    // The ambassador is as good as new.

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ostream>
+#include <type_traits>
 
 #include "core/conveyed_region.h"
 
@@ -52,14 +53,16 @@ namespace microrti
             return octets.size;
          }
 
-         // The kind and the octets in hexadecimal: not the name of what the handle designates.
-         std::wstring describe(wchar_t const* kind, Octets octets)
+         // The kind and the octets in hexadecimal: not the name of what the handle designates. The ranges of a
+         // conveyed region are written out, whose dimensions are never taken for regions in turn: the octets may
+         // come from another federate, nested as deep as it likes.
+         std::wstring describe(wchar_t const* kind, Octets octets, bool region)
          {
             std::wstring text(kind);
             if (octets.size == 0) {
                return text + L"(invalid)";
             }
-            std::wstring const ranges = describeConveyedRegion(octets);
+            std::wstring const ranges = region ? describeConveyedRegion(octets) : std::wstring();
             if (!ranges.empty()) {
                return text + L'(' + ranges + L')';
             }
@@ -176,7 +179,8 @@ namespace rti1516_2025
                                                                                                     \
    std::wstring Kind::toString() const                                                              \
    {                                                                                                \
-      return microrti::internal::describe(L## #Kind, octetsOf(*this));                              \
+      return microrti::internal::describe(L## #Kind, octetsOf(*this),                               \
+                                          std::is_same<Kind, RegionHandle>::value);                 \
    }                                                                                                \
                                                                                                     \
    std::wostream& operator<<(std::wostream& stream, Kind const& handle)                             \

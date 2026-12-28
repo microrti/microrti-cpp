@@ -305,6 +305,7 @@ namespace microrti
             modules = Writer(sizeOf(contents));
             writeFomModuleSet(modules, contents);
          }
+         std::lock_guard<std::mutex> const joining(_joining);
          if (!isJoined()) {
             setTimeName(std::wstring());
          }
@@ -360,7 +361,6 @@ namespace microrti
          int const action = checkedNumber(resignAction, ExceptionId::InvalidResignAction);
          CoreBuffer failure;
          check(mrti_resign(_id, action, failure.out()), failure, raised);
-         setTimeName(std::wstring());
       }
 
       // ---- Callback delivery (10.57 to 10.60) ----
@@ -489,16 +489,25 @@ namespace microrti
 
       // ---- Logical times ----
 
+      std::wstring Ambassador::knownTimeName() const
+      {
+         std::lock_guard<std::mutex> const lock(_mutex);
+         return _timeName;
+      }
+
       std::wstring Ambassador::timeName() const
       {
-         {
-            std::lock_guard<std::mutex> const lock(_mutex);
-            if (!_timeName.empty()) {
-               return _timeName;
-            }
+         std::wstring name = knownTimeName();
+         if (name.empty()) {
+            // In a callback, on another thread than the one whose Join is returning.
+            name = timeNameOfCallback(_id);
          }
-         // In a callback on another thread than the one whose Join is returning.
-         return timeNameOfCallback(_id);
+         if (name.empty() && isJoined()) {
+            // The core has the answer of the RTI to a Join that has yet to look at it, on another thread.
+            std::lock_guard<std::mutex> const joining(_joining);
+            name = knownTimeName();
+         }
+         return name;
       }
 
       void Ambassador::setTimeName(std::wstring const& name)
@@ -568,10 +577,15 @@ namespace microrti
       std::unique_ptr<LogicalTimeFactory> Ambassador::getTimeFactory() const
       {
          requireJoined();
-         std::unique_ptr<LogicalTimeFactory> factory(LogicalTimeFactoryFactory::makeLogicalTimeFactory(timeName()));
+         std::wstring const name = timeName();
+         if (name.empty()) {
+            // Without a name the library of logical times would give its default.
+            throw FederateNotExecutionMember(L"the federate resigned, or its Join failed, on another thread");
+         }
+         std::unique_ptr<LogicalTimeFactory> factory(LogicalTimeFactoryFactory::makeLogicalTimeFactory(name));
          if (!factory) {
             // Join found one.
-            throw RTIinternalError(L"the logical time library has no factory for " + timeName() + L" any more");
+            throw RTIinternalError(L"the logical time library has no factory for " + name + L" any more");
          }
          return factory;
       }

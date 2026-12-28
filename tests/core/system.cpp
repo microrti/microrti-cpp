@@ -254,18 +254,19 @@ namespace tests
 
    std::string Server::binary()
    {
+#ifdef _WIN32
+      std::string const extension = ".exe";
+#else
+      std::string const extension;
+#endif
       std::string const given = environmentVariable("MICRORTI_BIN");
       if (!given.empty()) {
-         return given;
+         // Given without its extension, as a shell takes it. A file that is not there fails when it is started.
+         return !exists(given) && exists(given + extension) ? given + extension : given;
       }
-#ifdef _WIN32
-      std::string const name = "microrti.exe";
-#else
-      std::string const name = "microrti";
-#endif
       for (char const* const profile : {"release", "debug"}) {
          std::string const path =
-            std::string(MICRORTI_SOURCE_DIR) + "/../microrti/target/" + profile + "/" + name;
+            std::string(MICRORTI_SOURCE_DIR) + "/../microrti/target/" + profile + "/microrti" + extension;
          if (exists(path)) {
             return path;
          }
@@ -286,15 +287,15 @@ namespace tests
       }
       arguments.insert(arguments.end(), options.begin(), options.end());
       start(arguments, environment);
-      std::string const start = "listening on ";
+      std::string const prefix = "listening on ";
       std::string line;
       while (_addresses.size() < transports.size()) {
          if (!readLine(line)) {
             kill();
             throw std::runtime_error("the server ended before it listened");
          }
-         if (line.compare(0, start.size(), start) == 0) {
-            std::string const address = line.substr(start.size());
+         if (line.compare(0, prefix.size(), prefix) == 0) {
+            std::string const address = line.substr(prefix.size());
             _addresses[address.substr(0, address.find("://"))] = address;
          }
       }
