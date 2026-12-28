@@ -72,6 +72,12 @@ TEST_CASE("handles, sets and maps")
    CHECK(string(back.at(make<ParameterHandle>("p"))) == "value");
    CHECK(back.at(make<ParameterHandle>("q")).size() == 0);
 
+   // The last value of a handle counts.
+   std::string const again = field(1, field(1, field(1, "p")) + field(2, "other"));
+   ParameterHandleValueMap const last = readHandleValueMap<ParameterHandleValueMap>(read(p + again));
+   REQUIRE(last.size() == 1);
+   CHECK(string(last.at(make<ParameterHandle>("p"))) == "other");
+
    std::string const set = field(1, field(1, "z")) + field(1, field(1, "y")) + number(3, 1);
    CHECK(readHandleSet<FederateHandleSet>(read(set)) ==
          FederateHandleSet{make<FederateHandle>("y"), make<FederateHandle>("z")});

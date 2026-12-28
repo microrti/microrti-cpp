@@ -6,6 +6,8 @@
 
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 
 #include <RTI/RangeBounds.h>
 #include <RTI/Typedefs.h>
@@ -123,8 +125,9 @@ namespace microrti
                }
             }
             // The RTI sends the handles in their order: the place is found at once.
-            values.emplace_hint(values.end(), handle, rti1516_2025::VariableLengthData())
-               ->second.setData(value.data, value.size);
+            auto const place = values.emplace_hint(values.end(), std::piecewise_construct,
+                                                   std::forward_as_tuple(handle), std::forward_as_tuple());
+            place->second.setData(value.data, value.size);
          }
          return values;
       }

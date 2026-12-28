@@ -2,6 +2,7 @@
 
 #include <doctest.h>
 
+#include <cstdint>
 #include <cstring>
 #include <string>
 
@@ -50,6 +51,45 @@ TEST_CASE("setData accepts a part of the present octets")
    VariableLengthData data("abcdef", 6);
    data.setData(static_cast<char const*>(data.data()) + 2, 3);
    CHECK(content(data) == "cde");
+}
+
+TEST_CASE("few octets and many of them")
+{
+   std::string const many("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 62);
+   for (std::size_t const before : {0, 1, 31, 32, 33, 62}) {
+      for (std::size_t const after : {0, 1, 31, 32, 33, 62}) {
+         CAPTURE(before);
+         CAPTURE(after);
+         VariableLengthData data(many.data(), before);
+         CHECK(content(data) == many.substr(0, before));
+         VariableLengthData const copy(data);
+         data.setData(many.data(), after);
+         CHECK(content(data) == many.substr(0, after));
+         CHECK(content(copy) == many.substr(0, before));
+         if (after < before) {
+            // The end of the present octets.
+            VariableLengthData part(copy);
+            part.setData(static_cast<char const*>(part.data()) + (before - after), after);
+            CHECK(content(part) == many.substr(before - after, after));
+         }
+         std::string lent("lent");
+         data.setDataPointer(&lent[0], lent.size());
+         CHECK(data.data() == lent.data());
+         CHECK(content(data) == "lent");
+         data = copy;
+         CHECK(content(data) == many.substr(0, before));
+         CHECK(lent == "lent");
+      }
+   }
+}
+
+TEST_CASE("the octets are placed for any type")
+{
+   for (std::size_t const size : {1, 8, 32, 33, 1000}) {
+      std::string const octets(size, 'x');
+      VariableLengthData const data(octets.data(), octets.size());
+      CHECK(reinterpret_cast<std::uintptr_t>(data.data()) % alignof(double) == 0);
+   }
 }
 
 TEST_CASE("a copy has octets of its own")
