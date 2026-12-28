@@ -338,7 +338,10 @@ pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
     // `end` closes first: another thread inside a function of this ambassador shares it, and dropping it
     // here would neither end the connection nor wait for the callback in progress.
     if !thread_data_is_gone() {
-        return quietly(|| ambassador.end());
+        return quietly(|| {
+            ambassador.end();
+            drop(ambassador);
+        });
     }
     let within = ambassador.within_callback();
     let connections = ambassador.connections();

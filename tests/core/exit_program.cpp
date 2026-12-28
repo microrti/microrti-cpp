@@ -142,9 +142,9 @@ namespace
          std::exit(STATUS);
       }
       if (scenario == "leaked") {
-         std::unique_ptr<RTIambassador> other = factory.createRTIambassador();
-         enter(*other, receiver(), HLA_IMMEDIATE, address);
-         static_cast<void>(other.release());
+         // Nobody destroys it. A leak detector finds it here.
+         static RTIambassador* const forgotten = factory.createRTIambassador().release();
+         enter(*forgotten, receiver(), HLA_IMMEDIATE, address);
          return STATUS;
       }
       if (scenario == "callback-evoked" || scenario == "callback-immediate") {

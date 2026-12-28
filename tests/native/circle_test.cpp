@@ -112,6 +112,7 @@ namespace
       // What was true when the function returned.
       bool nextInProgress = false;
       int nextReleased = -1;
+      size_t nextCount = 0;
       std::string service;
       Signal done;
       std::unique_ptr<Evoker> evoker;
@@ -137,6 +138,7 @@ namespace
                self.outcome = function(next.id);
                self.nextInProgress = next.receiver.inProgress();
                self.nextReleased = next.receiver.released();
+               self.nextCount = next.receiver.count();
                self.service = Rti(next.id).call(listFederationExecutions);
                self.done.set();
             }
@@ -166,17 +168,16 @@ namespace
       }
       // Only the thread that closed the circle did not wait.
       CHECK(early == 1);
-      for (auto const& member : members) {
+      for (size_t i = 0; i < size; ++i) {
+         Member* const member = members[i].get();
          if (ends) {
             require(eventually([&] { return member->receiver.released() == 1; }), "a context is not released");
             CHECK(member->receiver.count() == 1);
          } else {
-            // The callbacks are disabled, for all of them, until they are enabled again.
+            // The second callback may have begun before Disable Callbacks took effect, not after it returned.
             require(eventually([&] { return !member->receiver.inProgress(); }), "a callback does not return");
-            // The second may have begun before Disable Callbacks took effect, not after it has returned.
-            size_t const count = member->receiver.count();
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
-            CHECK(member->receiver.count() == count);
+            CHECK(member->receiver.count() == members[(i + size - 1) % size]->nextCount);
             CHECK(enable(member->id) == "");
             CHECK(member->receiver.waitFor(2));
          }

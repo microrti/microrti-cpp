@@ -116,6 +116,8 @@ impl Drop for SetWhenDropped {
 }
 
 impl<F: Fn(&[u8], Option<&str>) -> Option<String>> Receiver<F> {
+    /// `rti` stays for the whole callback, whoever lets go of the ambassador meanwhile: the last owner waits
+    /// for the callback in progress, unless it is that callback.
     fn deliver(&self, rti: Option<RtiAmbassador>, request: &CallbackRequest) -> Option<String> {
         let time = rti.as_ref().and_then(RtiAmbassador::callback_time_implementation_name);
         let obey = |orders: Orders| {
@@ -178,7 +180,7 @@ impl Ambassador {
     /// is returning and after a resignation. It returns what went wrong in the federate ambassador, if
     /// anything did.
     pub fn connect(
-        self: &Arc<Self>,
+        &self,
         model: CallbackModel,
         deliver: impl Fn(&[u8], Option<&str>) -> Option<String> + Send + Sync + 'static,
         configuration: Option<&RtiConfiguration>,
@@ -212,19 +214,19 @@ impl Ambassador {
         connection.made.store(true, Ordering::SeqCst);
         // Either `end` waits for the connection, or its flag is seen here.
         if self.ended.load(Ordering::SeqCst) {
-            while !self.finish() && !self.leave(Some(self)) {}
+            while !self.finish() && !self.leave() {}
             return Err(RtiError::internal("the RTI ambassador was released during Connect"));
         }
         Ok(result)
     }
 
     /// [`Ambassador::close`] for good: a Connect in progress on another thread will fail.
-    pub fn end(self: Arc<Self>) {
+    pub fn end(&self) {
         self.ended.store(true, Ordering::SeqCst);
         if self.within_callback() {
             return self.rti.close();
         }
-        while !self.finish() && !self.leave(Some(&self)) {}
+        while !self.finish() && !self.leave() {}
     }
 
     /// Disconnect (4.3). Afterwards the receiver of the callbacks is gone.
@@ -256,7 +258,7 @@ impl Ambassador {
         }
         // The callback in progress may wait for this turn.
         drop(turn);
-        while !self.leave(None) && !self.finish() {}
+        while !self.leave() && !self.finish() {}
     }
 
     /// Ends the connection and waits for its receiver to go; returns false when that would close a circle, with
@@ -273,17 +275,12 @@ impl Ambassador {
         true
     }
 
-    /// Ends the connection now and leaves the rest to the callback in progress, which `released` lasts as
-    /// long as; returns false when no callback is in progress any more, with no more than the callbacks
-    /// stopped.
-    fn leave(&self, released: Option<&Arc<Self>>) -> bool {
+    /// Ends the connection now and leaves the rest to the callback in progress; returns false when there is
+    /// none any more, with no more than the callbacks stopped. The caller may drop this ambassador then: that
+    /// callback holds the one of the client, which is the one to wait for it.
+    fn leave(&self) -> bool {
         let connections = self.mute();
-        let left = connections.iter().any(|connection| {
-            connection.order(|orders| {
-                orders.close = true;
-                orders.keep = orders.keep.take().or_else(|| released.cloned());
-            })
-        });
+        let left = connections.iter().any(|connection| connection.order(|orders| orders.close = true));
         if left {
             if let Some(link) = self.opened.link() {
                 link.close();

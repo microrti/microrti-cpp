@@ -6,7 +6,7 @@
 //! their automatic resign directive. An RTI inside the process ends with it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,10 @@ pub struct NetworkLink {
 }
 
 static OPEN: Mutex<Vec<Weak<NetworkLink>>> = Mutex::new(Vec::new());
+
+/// What [`end_connections`] closed. The last owner of a link stops its threads, which a thread that has
+/// called `exit` may not be able to do any more: this owner never goes.
+static CLOSED: OnceLock<Vec<Arc<NetworkLink>>> = OnceLock::new();
 
 impl NetworkLink {
     /// Takes over a link just opened.
@@ -85,14 +89,15 @@ impl RtiLink for NetworkLink {
 ///
 /// Without such a connection this does nothing at all.
 pub fn end_connections(limit: Duration) {
-    let links: Vec<Arc<NetworkLink>> = {
+    let links = {
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         let links: Vec<_> = open.drain(..).filter_map(|link| link.upgrade()).collect();
         if links.is_empty() {
             return;
         }
         process_ends(limit);
-        links
+        // Set only here, and only once: no link is added to the list from now on.
+        CLOSED.get_or_init(|| links)
     };
     let deadline = Instant::now().checked_add(limit);
     let closing: Vec<_> = links
@@ -108,8 +113,6 @@ pub fn end_connections(limit: Duration) {
             None => link.closed.wait(),
         }
     }
-    // The last owner of a link stops its threads, which this one may not be able to do any more.
-    std::mem::forget(links);
 }
 
 #[cfg(test)]

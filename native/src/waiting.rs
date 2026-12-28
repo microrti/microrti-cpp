@@ -12,18 +12,15 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::ambassador::Ambassador;
 use crate::ending::{Delivery, Over, delivering, this_thread};
 
 /// What a callback in progress does for others before it returns to the client.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Orders {
     /// Disable Callbacks (10.60).
     pub disable: bool,
     /// End the connection.
     pub close: bool,
-    /// The RTI ambassador, when it was released: it lasts as long as the callback.
-    pub keep: Option<Arc<Ambassador>>,
 }
 
 /// One connection, seen from its callbacks.
