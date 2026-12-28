@@ -3,6 +3,8 @@
 #include "described_values.h"
 
 #include <algorithm>
+#include <iterator>
+#include <type_traits>
 #include <utility>
 
 #include <RTI/encoding/HLAextendableVariantRecord.h>
@@ -296,7 +298,7 @@ namespace encoding_tests
                      : record->appendElementPointer(kept(std::move(field)));
          }
       }
-      return std::move(record);
+      return Element(std::move(record));
    }
 
    template <class Record, class Discriminant>
@@ -306,7 +308,7 @@ namespace encoding_tests
       std::unique_ptr<Record> made(new Record());
       Record* const record = made.get();
       if (says == NOTHING) {
-         return std::move(made);
+         return Element(std::move(made));
       }
       std::vector<std::function<void()>> actions;
       _partial = _partial || (says != ALL && _byAddress);
@@ -337,7 +339,7 @@ namespace encoding_tests
             action();
          }
       }
-      return std::move(made);
+      return Element(std::move(made));
    }
 
    // One that has what it says when it is copied, and whose arrays leave nothing out.
@@ -389,12 +391,12 @@ namespace encoding_tests
          for (std::size_t i = 0; i < size && says != NOTHING; ++i) {
             _byAddress ? array->setElementPointer(i, kept(std::move(elements[i]))) : array->set(i, *elements[i]);
          }
-         return std::move(array);
+         return Element(std::move(array));
       }
       std::unique_ptr<HLAvariableArray> array(new HLAvariableArray(*first));
       for (std::size_t i = 0; i < size && says != NOTHING; ++i) {
          _byAddress ? array->addElementPointer(kept(std::move(elements[i]))) : array->addElement(*elements[i]);
       }
-      return std::move(array);
+      return Element(std::move(array));
    }
 }
