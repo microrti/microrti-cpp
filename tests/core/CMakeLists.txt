@@ -8,8 +8,8 @@ microrti_add_part_test(test_core_parts PARTS foundation time core SOURCES
    samples.cpp
    schema.cpp
    services_test.cpp
-   wire_test.cpp
-   "${PROJECT_SOURCE_DIR}/src/fedtime/LogicalTimeFactoryFactory.cpp")
+   time_library.cpp
+   wire_test.cpp)
 target_link_libraries(test_core_parts PRIVATE microrti_core_c)
 target_compile_definitions(test_core_parts PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
