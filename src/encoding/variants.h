@@ -20,6 +20,7 @@
 #include <memory>
 #include <set>
 
+#include "encoding/datatype.h"
 #include "encoding/slot.h"
 #include "encoding/wire.h"
 
@@ -66,6 +67,21 @@ namespace microrti
 
          // The largest octet boundary of all the alternatives, 1 without any.
          unsigned int boundary() const;
+
+         // The same, to place an alternative: refuses if that of any of them is not known.
+         unsigned int knownBoundary() const;
+
+         // True without any alternative.
+         bool empty() const
+         {
+            return _alternatives.empty();
+         }
+
+         // What the alternatives say, COMPLETE without any (datatype.h).
+         Description description() const;
+
+         // Keeps the alternatives, the declarations and the discriminant, without the values.
+         void dropValues();
 
          // Decodes a discriminant and gives its octets, which `find`, `knows` and `selectKey` take. Nothing is
          // selected yet: a value that is refused leaves the record its discriminant. Returns the index after it.

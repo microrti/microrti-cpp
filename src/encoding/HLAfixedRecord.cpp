@@ -2,6 +2,8 @@
 //
 // HLAfixedRecord (IEEE 1516.2-2025, 4.14.10.1): the fields in order, each at its octet boundary, nothing
 // after the last one. A record without fields has no octets, and the octet boundary 1.
+//
+// A field whose octet boundary is not known (datatype.h) is refused, both ways: the record cannot place it.
 
 #include <RTI/encoding/HLAfixedRecord.h>
 
@@ -9,6 +11,7 @@
 
 #include <RTI/VariableLengthData.h>
 
+#include "encoding/datatype.h"
 #include "encoding/slot.h"
 #include "encoding/wire.h"
 
@@ -16,9 +19,33 @@ using namespace microrti::internal;
 
 namespace rti1516_2025
 {
-   class HLAfixedRecordImplementation
+   namespace
+   {
+      DataElement& placeableField(Slot const& field)
+      {
+         return placeable(field, L"a field of the HLAfixedRecord");
+      }
+   }
+
+   class HLAfixedRecordImplementation : public Constructed
    {
    public:
+      Description description() const override
+      {
+         Description least = COMPLETE;
+         for (Slot const& field : fields) {
+            least = std::min(least, field.description());
+         }
+         return least;
+      }
+
+      void dropValues() override
+      {
+         for (Slot const& field : fields) {
+            dropValue(field.element());
+         }
+      }
+
       // The slot a value may be put into: refuses another datatype than the one it has.
       Slot& slotFor(size_t index, DataElement const& value)
       {
@@ -63,7 +90,7 @@ namespace rti1516_2025
    {
       Appending appending(buffer);
       for (Slot const& field : _impl->fields) {
-         appendPart(field.element(), buffer, appending.start());
+         appendPart(placeableField(field), buffer, appending.start());
       }
       appending.keep();
    }
@@ -80,7 +107,7 @@ namespace rti1516_2025
       need(buffer.size(), index, 0);
       size_t at = index;
       for (Slot const& field : _impl->fields) {
-         at = readPart(field.element(), buffer, index, at);
+         at = readPart(placeableField(field), buffer, index, at);
       }
       return at;
    }
@@ -89,7 +116,7 @@ namespace rti1516_2025
    {
       size_t at = 0;
       for (Slot const& field : _impl->fields) {
-         at = endOfPart(field.element(), at);
+         at = endOfPart(placeableField(field), at);
       }
       return at;
    }
@@ -163,4 +190,9 @@ namespace rti1516_2025
    {
       return get(index);
    }
+}
+
+microrti::internal::Constructed* microrti::internal::implementationOf(rti1516_2025::HLAfixedRecord const& element)
+{
+   return Access<rti1516_2025::HLAfixedRecord>::implementation(element);
 }

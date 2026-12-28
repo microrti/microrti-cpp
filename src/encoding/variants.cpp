@@ -141,6 +141,30 @@ namespace microrti
          return boundary;
       }
 
+      unsigned int Variants::knownBoundary() const
+      {
+         if (description() == LAYOUT_UNKNOWN) {
+            refuseUnknownLayout(L"a variant of the HLAvariantRecord");
+         }
+         return boundary();
+      }
+
+      Description Variants::description() const
+      {
+         Description least = COMPLETE;
+         for (Alternatives::value_type const& alternative : _alternatives) {
+            least = std::min(least, alternative.second.description());
+         }
+         return least;
+      }
+
+      void Variants::dropValues()
+      {
+         for (Alternatives::value_type const& alternative : _alternatives) {
+            dropValue(alternative.second.element());
+         }
+      }
+
       std::size_t Variants::readDiscriminant(Octets const& buffer, std::size_t index, Octets& key) const
       {
          std::unique_ptr<DataElement> const received = copyOf(*_discriminant);

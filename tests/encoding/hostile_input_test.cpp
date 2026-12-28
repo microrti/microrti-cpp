@@ -12,6 +12,7 @@
 
 #include <RTI/encoding/HLAextendableVariantRecord.h>
 #include <RTI/encoding/HLAlogicalTime.h>
+#include <RTI/encoding/HLAlogicalTimeInterval.h>
 #include <RTI/encoding/HLAopaqueData.h>
 #include <RTI/encoding/HLAvariantRecord.h>
 
@@ -104,6 +105,18 @@ namespace
       return made;
    }
 
+   typedef HLAvariantRecordT<HLAoctet> Choice;
+
+   // An array that took its prototype from its first element.
+   HLAvariableArrayT<Choice> described(DataElement const& value)
+   {
+      Choice first;
+      first.addVariant(octet(1), value).addVariant(octet(2), octet(0));
+      HLAvariableArrayT<Choice> made;
+      made.addElement(first);
+      return made;
+   }
+
    // A datatype of every kind.
    std::map<std::string, Element> datatypes()
    {
@@ -130,6 +143,7 @@ namespace
       all["extendable record"] = extendable().clone();
       all["array of extendable records"] = variableArray(extendable()).clone();
       all["array of elements of the federate"] = variableArray(Triplet(0)).clone();
+      all["array described by its first element"] = described(HLAunicodeString()).clone();
       return all;
    }
 }
@@ -207,6 +221,57 @@ TEST_CASE("a count that cannot be honest does not make the decoder allocate")
          CHECK_FALSE(taken);
          CHECK(after - before < 65536);
       }
+   }
+}
+
+TEST_CASE("how large the first element of an array was does not count for what it decodes")
+{
+   std::size_t const size = 100000;
+   HLAopaqueData const opaque(filled(size, 1).data(), size);
+   HLAlogicalTime time(nullptr);
+   time.decode(opaque.encode());
+   HLAlogicalTimeInterval interval(nullptr);
+   interval.decode(opaque.encode());
+   HLAvariableArray numbers(octet(0));
+   numbers.decode(opaque.encode());
+   HLAunicodeString const text(std::wstring(size, L'a'));
+   HLAextendableVariantRecord known{octet(0)};
+   known.addVariant(octet(1), text);
+   HLAextendableVariantRecord unknown(known);
+   Octets passedOn = octets("07 00 00 00 00 01 86 a0");
+   passedOn.resize(passedOn.size() + size);
+   unknown.decodeFrom(passedOn, 0);
+   std::map<std::string, Element> values;
+   values["HLAopaqueData"] = opaque.clone();
+   values["HLAlogicalTime"] = time.clone();
+   values["HLAlogicalTimeInterval"] = interval.clone();
+   values["HLAASCIIstring"] = HLAASCIIstring(std::string(size, 'a')).clone();
+   values["HLAunicodeString"] = text.clone();
+   values["variable array"] = numbers.clone();
+   values["fixed array"] = fixedArray(HLAunicodeString(), text).clone();
+   values["fixed record"] = record(octet(0), text).clone();
+   values["variant record"] = Choice().addVariant(octet(1), text).clone();
+   values["extendable record"] = known.clone();
+   values["octets passed on"] = unknown.clone();
+
+   for (auto const& value : values) {
+      CAPTURE(value.first);
+      HLAvariableArrayT<Choice> array = described(*value.second);
+      // 100 times the other variant.
+      std::size_t const boundary = array.getOctetBoundary();
+      Octets input = octets("00 00 00 64");
+      for (int i = 0; i < 100; ++i) {
+         input.resize((input.size() + boundary - 1) / boundary * boundary);
+         input.push_back(2);
+         input.resize(input.size() + boundary - 1);
+         input.push_back(5);
+      }
+      std::size_t const before = allocated;
+      array.decodeFrom(input, 0);
+      std::size_t const after = allocated;
+      CHECK(array.size() == 100);
+      CHECK(as<HLAoctet>(array.get(99).getVariant()).get() == 5);
+      CHECK(after - before < 10 * size);
    }
 }
 

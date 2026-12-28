@@ -111,9 +111,9 @@ namespace microrti
          return at + padding;
       }
 
-      void appendPart(DataElement const& part, Octets& buffer, std::size_t start)
+      void appendPart(DataElement const& part, unsigned int boundary, Octets& buffer, std::size_t start)
       {
-         pad(buffer, start, part.getOctetBoundary());
+         pad(buffer, start, boundary);
          std::size_t const at = buffer.size();
          part.encodeInto(buffer);
          if (buffer.size() < at) {
@@ -121,9 +121,10 @@ namespace microrti
          }
       }
 
-      std::size_t readPart(DataElement& part, Octets const& buffer, std::size_t start, std::size_t at)
+      std::size_t readPart(DataElement& part, unsigned int boundary, Octets const& buffer, std::size_t start,
+                           std::size_t at)
       {
-         std::size_t const from = skip(buffer, start, at, part.getOctetBoundary());
+         std::size_t const from = skip(buffer, start, at, boundary);
          std::size_t const end = part.decodeFrom(buffer, from);
          if (end < from || end > buffer.size()) {
             refuse(L"an element decoded from index " + std::to_wstring(from) + L" ends at index "
@@ -132,9 +133,24 @@ namespace microrti
          return end;
       }
 
+      std::size_t endOfPart(DataElement const& part, unsigned int boundary, std::size_t offset)
+      {
+         return offset + paddingAt(offset, boundary) + part.getEncodedLength();
+      }
+
+      void appendPart(DataElement const& part, Octets& buffer, std::size_t start)
+      {
+         appendPart(part, part.getOctetBoundary(), buffer, start);
+      }
+
+      std::size_t readPart(DataElement& part, Octets const& buffer, std::size_t start, std::size_t at)
+      {
+         return readPart(part, part.getOctetBoundary(), buffer, start, at);
+      }
+
       std::size_t endOfPart(DataElement const& part, std::size_t offset)
       {
-         return offset + paddingAt(offset, part.getOctetBoundary()) + part.getEncodedLength();
+         return endOfPart(part, part.getOctetBoundary(), offset);
       }
 
       VariableLengthData encoded(DataElement const& element)

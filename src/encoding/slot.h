@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "encoding/datatype.h"
 #include "encoding/wire.h"
 
 namespace microrti
@@ -17,20 +18,32 @@ namespace microrti
       class Slot
       {
       public:
-         explicit Slot(DataElement const& value) : _own(copyOf(value)), _at(_own.get()) {}
+         explicit Slot(DataElement const& value) : Slot(value, describe(value)) {}
 
-         explicit Slot(DataElement* lent) : _own(), _at(nullptr)
+         explicit Slot(DataElement* lent) : _own(), _at(nullptr), _lent(nullptr), _description(COMPLETE)
          {
             refer(lent);
          }
 
-         Slot(Slot const& rhs) : Slot(rhs.element()) {}
-         Slot(Slot&& rhs) noexcept : _own(std::move(rhs._own)), _at(rhs._at) {}
+         Slot(Slot const& rhs) : Slot(rhs.element(), rhs.description()) {}
+         Slot(Slot&& rhs) noexcept = default;
          Slot& operator=(Slot const&) = delete;
+         Slot& operator=(Slot&& rhs) noexcept = default;
 
          DataElement& element() const
          {
             return *_at;
+         }
+
+         bool owned() const
+         {
+            return _own != nullptr;
+         }
+
+         // What the element says of its datatype. The caller may give its own element variants at any time.
+         Description description() const
+         {
+            return _lent != nullptr ? _lent->description() : _description;
          }
 
          // Replaces the copy by a copy of `value`, or writes `value` into the element of the caller, as the
@@ -39,9 +52,8 @@ namespace microrti
          void set(DataElement const& value)
          {
             if (_own) {
-               std::unique_ptr<DataElement> copy = copyOf(value);
-               _own.swap(copy);
-               _at = _own.get();
+               // The new copy is made before the present one goes: `value` may be that one, or a part of it.
+               *this = Slot(value);
             } else if (_at != &value) {
                Octets octets;
                value.encodeInto(octets);
@@ -58,15 +70,35 @@ namespace microrti
             if (lent != _own.get()) {
                _own.reset();
                _at = lent;
+               _lent = constructedOf(*lent);
+               _description = COMPLETE;
             }
          }
 
       private:
+         Slot(DataElement const& value, Description description)
+            : _own(copyOf(value)), _at(_own.get()), _lent(nullptr), _description(description)
+         {
+         }
+
          std::unique_ptr<DataElement> _own;
          DataElement* _at;
+         // The implementation of a constructed element of the caller, asked each time; null for any other.
+         Constructed const* _lent;
+         // For all the others: a copy does not change.
+         Description _description;
       };
 
       typedef std::vector<Slot> Slots;
+
+      // The element of a slot, to be put at its octet boundary: refuses if that is not known.
+      inline DataElement& placeable(Slot const& slot, wchar_t const* what)
+      {
+         if (slot.description() == LAYOUT_UNKNOWN) {
+            refuseUnknownLayout(what);
+         }
+         return slot.element();
+      }
 
       // `index`, which must be the index of a slot.
       inline std::size_t checkedIndex(Slots const& slots, std::size_t index)

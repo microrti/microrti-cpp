@@ -124,6 +124,9 @@ ambassador->connect(federateAmbassador, HLA_IMMEDIATE, HLAplainTextPassword(L"op
 
 ## What the standard leaves to the library
 
+In short; every choice, with its clause, its reason and its test, is in
+[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
+
 * **FOM module designators.** The strings given to Create and Join Federation Execution are file paths or URIs
   (12.12.5). A path or a `file:` URI names a file of the federate: the library reads it and sends its content,
   which every RTI accepts; a ZIP archive is sent as a compressed module. Any other URL (`http:`, `https:`) is sent

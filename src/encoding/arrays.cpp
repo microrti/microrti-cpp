@@ -5,6 +5,12 @@
 //
 // The prototype tells the octet boundary of the datatype, so an array without elements has one too. Such a
 // variable array is its count alone: the clause pads the count for the first element, and there is none.
+//
+// A prototype may say less of the datatype than the elements (datatype.h). The array then takes the first
+// element that says more as its prototype, without the value. It does not when the prototype says all: an
+// element with another octet boundary, which has other variants, is refused, also when it is of the caller and
+// got them after it was added. As long as nothing tells the octet boundary, the array encodes only without
+// elements, decodes nothing, and is refused as a part of another element.
 
 #include <RTI/encoding/HLAfixedArray.h>
 #include <RTI/encoding/HLAvariableArray.h>
@@ -13,6 +19,7 @@
 
 #include <RTI/VariableLengthData.h>
 
+#include "encoding/datatype.h"
 #include "encoding/slot.h"
 #include "encoding/wire.h"
 
@@ -27,11 +34,12 @@ namespace microrti
          class Elements
          {
          public:
-            explicit Elements(DataElement const& prototype) : _prototype(prototype) {}
+            explicit Elements(DataElement const& prototype) : _prototype(prototype), _slots() {}
 
+            // The prototype, or an element that says more.
             DataElement const& prototype() const
             {
-               return _prototype.element();
+               return best().element();
             }
 
             std::size_t size() const
@@ -44,28 +52,33 @@ namespace microrti
                return _slots[checkedIndex(_slots, index)].element();
             }
 
-            void reserve(std::size_t size)
+            // Puts copies of the prototype in the place of all the elements.
+            void fill(std::size_t size)
             {
+               _slots.clear();
                _slots.reserve(size);
+               while (_slots.size() < size) {
+                  _slots.push_back(_prototype);
+               }
             }
 
             void add(DataElement const& value)
             {
-               match(value);
+               match(value, _slots.size());
                _slots.push_back(Slot(value));
             }
 
             void addPointer(DataElement* lent)
             {
                Slot slot(lent);
-               match(*lent);
+               match(*lent, _slots.size());
                _slots.push_back(std::move(slot));
             }
 
             void set(std::size_t index, DataElement const& value)
             {
                Slot& slot = _slots[checkedIndex(_slots, index)];
-               match(value);
+               match(value, index);
                slot.set(value);
             }
 
@@ -73,22 +86,28 @@ namespace microrti
             {
                Slot& slot = _slots[checkedIndex(_slots, index)];
                if (lent != nullptr) {
-                  match(*lent);
+                  match(*lent, index);
                }
                slot.refer(lent);
             }
 
             void append(Octets& buffer, std::size_t start) const
             {
-               for (Slot const& slot : _slots) {
-                  appendPart(slot.element(), buffer, start);
+               if (!_slots.empty()) {
+                  unsigned int const boundary = knownBoundary();
+                  for (std::size_t i = 0; i < _slots.size(); ++i) {
+                     appendPart(placed(i, boundary), boundary, buffer, start);
+                  }
                }
             }
 
             std::size_t end(std::size_t offset) const
             {
-               for (Slot const& slot : _slots) {
-                  offset = endOfPart(slot.element(), offset);
+               if (!_slots.empty()) {
+                  unsigned int const boundary = knownBoundary();
+                  for (std::size_t i = 0; i < _slots.size(); ++i) {
+                     offset = endOfPart(placed(i, boundary), boundary, offset);
+                  }
                }
                return offset;
             }
@@ -98,11 +117,16 @@ namespace microrti
             // elements without octets a value may have.
             std::size_t read(Octets const& buffer, std::size_t start, std::size_t at, std::size_t count)
             {
+               settle();
+               unsigned int const boundary = knownBoundary();
                for (std::size_t i = 0; i < count; ++i) {
                   if (i == _slots.size()) {
-                     _slots.push_back(Slot(prototype()));
+                     _slots.push_back(_prototype);
+                  } else if (_slots[i].owned() && _slots[i].description() < _prototype.description()) {
+                     // Such as the T() of a fixed array nothing was set in: it could not take the value.
+                     _slots[i] = Slot(_prototype);
                   }
-                  std::size_t const end = readPart(_slots[i].element(), buffer, start, at);
+                  std::size_t const end = readPart(placed(i, boundary), boundary, buffer, start, at);
                   Decoding::countElement(end - at);
                   at = end;
                }
@@ -112,12 +136,94 @@ namespace microrti
                return at;
             }
 
-         private:
-            void match(DataElement const& value) const
+            // What the array says of its datatype: nothing if elements of the caller contradict it.
+            Description description() const
             {
-               if (!prototype().isSameTypeAs(value)) {
+               Slot const& type = best();
+               if (type.description() != LAYOUT_UNKNOWN) {
+                  unsigned int const boundary = type.element().getOctetBoundary();
+                  for (Slot const& slot : _slots) {
+                     if (!slot.owned() && contradicts(slot, boundary)) {
+                        return LAYOUT_UNKNOWN;
+                     }
+                  }
+               }
+               return type.description();
+            }
+
+            // Makes the prototype say all that is known. Only an element of the caller can say more: it was
+            // given variants after it was given to the array.
+            void settle()
+            {
+               Slot const& type = best();
+               if (&type != &_prototype) {
+                  adopt(type);
+               }
+            }
+
+         private:
+            Slot const& best() const
+            {
+               Slot const* most = &_prototype;
+               for (std::size_t i = 0; i < _slots.size() && most->description() != COMPLETE; ++i) {
+                  if (_slots[i].description() > most->description()) {
+                     most = &_slots[i];
+                  }
+               }
+               return *most;
+            }
+
+            void adopt(Slot copy)
+            {
+               dropValue(copy.element());
+               _prototype = std::move(copy);
+            }
+
+            void match(DataElement const& value, std::size_t index)
+            {
+               if (!_prototype.element().isSameTypeAs(value)) {
                   refuse(L"the element does not have the datatype of the elements of the array");
                }
+               if (_prototype.description() != LAYOUT_UNKNOWN) {
+                  unsigned int const boundary = _prototype.element().getOctetBoundary();
+                  if (value.getOctetBoundary() != boundary && describe(value) != LAYOUT_UNKNOWN) {
+                     refuseBoundary(index, value, boundary);
+                  }
+               }
+               if (_prototype.description() != COMPLETE && describe(value) > _prototype.description()) {
+                  adopt(Slot(value));
+               }
+            }
+
+            unsigned int knownBoundary() const
+            {
+               return placeable(best(), L"the elements of the array").getOctetBoundary();
+            }
+
+            static bool contradicts(Slot const& slot, unsigned int boundary)
+            {
+               return slot.element().getOctetBoundary() != boundary && slot.description() != LAYOUT_UNKNOWN;
+            }
+
+            // An element, to be put at the octet boundary of the array. One whose own is not known is put there
+            // too: an array without elements needs no more, and anything else refuses to be encoded.
+            DataElement& placed(std::size_t index, unsigned int boundary) const
+            {
+               Slot const& slot = _slots[index];
+               if (contradicts(slot, boundary)) {
+                  refuseBoundary(index, slot.element(), boundary);
+               }
+               return slot.element();
+            }
+
+            [[noreturn]] static void refuseBoundary(std::size_t index, DataElement const& value,
+                                                    unsigned int boundary)
+            {
+               refuse(L"the element at index " + std::to_wstring(index) + L" has the octet boundary "
+                  + std::to_wstring(value.getOctetBoundary()) + L" and the elements of the array have "
+                  + std::to_wstring(boundary) + L": make the array from an element that has every variant of the "
+                  L"datatype, with HLAvariableArray(prototype) or HLAfixedArray(prototype, length), and give each "
+                  L"element all of them");
             }
 
             Slot _prototype;
@@ -129,18 +235,40 @@ namespace microrti
 
 namespace rti1516_2025
 {
-   class HLAfixedArrayImplementation
+   class HLAfixedArrayImplementation : public Constructed
    {
    public:
       explicit HLAfixedArrayImplementation(DataElement const& prototype) : elements(prototype) {}
 
+      Description description() const override
+      {
+         return elements.description();
+      }
+
+      void dropValues() override
+      {
+         elements.settle();
+         elements.fill(elements.size());
+      }
+
       Elements elements;
    };
 
-   class HLAvariableArrayImplementation
+   class HLAvariableArrayImplementation : public Constructed
    {
    public:
       explicit HLAvariableArrayImplementation(DataElement const& prototype) : elements(prototype) {}
+
+      Description description() const override
+      {
+         return elements.description();
+      }
+
+      void dropValues() override
+      {
+         elements.settle();
+         elements.fill(0);
+      }
 
       Elements elements;
    };
@@ -152,10 +280,7 @@ namespace rti1516_2025
    HLAfixedArray::HLAfixedArray(DataElement const& protoType, size_t length) : _impl(nullptr)
    {
       std::unique_ptr<HLAfixedArrayImplementation> impl(new HLAfixedArrayImplementation(protoType));
-      impl->elements.reserve(length);
-      for (size_t i = 0; i < length; ++i) {
-         impl->elements.add(impl->elements.prototype());
-      }
+      impl->elements.fill(length);
       _impl = impl.release();
    }
 
@@ -368,4 +493,14 @@ namespace rti1516_2025
    {
       return _impl->elements.at(index);
    }
+}
+
+microrti::internal::Constructed* microrti::internal::implementationOf(rti1516_2025::HLAfixedArray const& element)
+{
+   return Access<rti1516_2025::HLAfixedArray>::implementation(element);
+}
+
+microrti::internal::Constructed* microrti::internal::implementationOf(rti1516_2025::HLAvariableArray const& element)
+{
+   return Access<rti1516_2025::HLAvariableArray>::implementation(element);
 }

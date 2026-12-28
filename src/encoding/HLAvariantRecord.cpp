@@ -18,10 +18,20 @@ using namespace microrti::internal;
 
 namespace rti1516_2025
 {
-   class HLAvariantRecordImplementation
+   class HLAvariantRecordImplementation : public Constructed
    {
    public:
       explicit HLAvariantRecordImplementation(DataElement const& prototype) : variants(prototype) {}
+
+      Description description() const override
+      {
+         return variants.empty() ? LAYOUT_UNKNOWN : variants.description();
+      }
+
+      void dropValues() override
+      {
+         variants.dropValues();
+      }
 
       Variants variants;
    };
@@ -63,7 +73,7 @@ namespace rti1516_2025
       Appending appending(buffer);
       appendPart(variants.discriminant(), buffer, appending.start());
       if (alternative != nullptr) {
-         pad(buffer, appending.start(), variants.boundary());
+         pad(buffer, appending.start(), variants.knownBoundary());
          appendPart(*alternative, buffer, appending.start());
       }
       appending.keep();
@@ -88,7 +98,7 @@ namespace rti1516_2025
       }
       DataElement* const alternative = variants.find(key);
       if (alternative != nullptr) {
-         at = skip(buffer, index, at, variants.boundary());
+         at = skip(buffer, index, at, variants.knownBoundary());
          at = readPart(*alternative, buffer, index, at);
       }
       variants.selectKey(key);
@@ -100,7 +110,7 @@ namespace rti1516_2025
       Variants const& variants = _impl->variants;
       DataElement const* const alternative = variants.selected();
       size_t const at = endOfPart(variants.discriminant(), 0);
-      return alternative == nullptr ? at : endOfPart(*alternative, at + paddingAt(at, variants.boundary()));
+      return alternative == nullptr ? at : endOfPart(*alternative, at + paddingAt(at, variants.knownBoundary()));
    }
 
    unsigned int HLAvariantRecord::getOctetBoundary() const
@@ -164,4 +174,9 @@ namespace rti1516_2025
    {
       return _impl->variants.variant();
    }
+}
+
+microrti::internal::Constructed* microrti::internal::implementationOf(rti1516_2025::HLAvariantRecord const& element)
+{
+   return Access<rti1516_2025::HLAvariantRecord>::implementation(element);
 }

@@ -17,6 +17,8 @@
 
 #include <RTI/encoding/HLAextendableVariantRecord.h>
 
+#include <algorithm>
+
 #include <RTI/VariableLengthData.h>
 
 #include "encoding/variants.h"
@@ -40,10 +42,22 @@ namespace rti1516_2025
       }
    }
 
-   class HLAextendableVariantRecordImplementation
+   class HLAextendableVariantRecordImplementation : public Constructed
    {
    public:
       explicit HLAextendableVariantRecordImplementation(DataElement const& prototype) : variants(prototype) {}
+
+      // An alternative begins at a multiple of 8 whatever it is, so its own octet boundary is not needed.
+      Description description() const override
+      {
+         return variants.empty() ? VARIANTS_UNKNOWN : std::max(VARIANTS_UNKNOWN, variants.description());
+      }
+
+      void dropValues() override
+      {
+         variants.dropValues();
+         passedOn.clear();
+      }
 
       Variants variants;
 
@@ -219,4 +233,10 @@ namespace rti1516_2025
    {
       return _impl->variants.variant();
    }
+}
+
+microrti::internal::Constructed* microrti::internal::implementationOf(
+   rti1516_2025::HLAextendableVariantRecord const& element)
+{
+   return Access<rti1516_2025::HLAextendableVariantRecord>::implementation(element);
 }
