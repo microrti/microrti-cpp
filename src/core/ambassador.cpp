@@ -82,10 +82,14 @@ namespace microrti
 
       void Ambassador::close()
       {
-         std::int64_t const id = _id;
-         GateLeave const outside(!deliversOn(id));
+         bool const within = withinCallback();
+         GateLeave const outside(!within);
+         std::unique_lock<std::mutex> lifecycle(_lifecycle, std::defer_lock);
+         if (!within) {
+            lifecycle.lock();
+         }
          CoreBuffer failure;
-         check(mrti_close(id, failure.out()), failure);
+         check(mrti_close(_id, failure.out()), failure);
       }
 
       // ---- State ----
@@ -211,6 +215,7 @@ namespace microrti
          {
             // A connection that was lost ends here, after its callback in progress.
             GateLeave const outside;
+            std::lock_guard<std::mutex> const lifecycle(_lifecycle);
             CoreBuffer failure;
             std::int32_t const outcome =
                mrti_connect(_id, callbackModel == HLA_IMMEDIATE ? MRTI_IMMEDIATE : MRTI_EVOKED,
@@ -234,6 +239,7 @@ namespace microrti
             ExceptionId::CallNotAllowedFromWithinCallback, ExceptionId::RTIinternalError};
          refuseWithinCallback(L"Disconnect");
          GateLeave const outside;
+         std::lock_guard<std::mutex> const lifecycle(_lifecycle);
          CoreBuffer failure;
          check(mrti_disconnect(_id, failure.out()), failure, raised);
       }

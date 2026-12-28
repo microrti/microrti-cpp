@@ -331,14 +331,13 @@ TEST_CASE("the six services 12.8 forbids within a callback, and one it allows")
       raised.push_back(raisedBy([&] { rti.connect(other, HLA_EVOKED); }));
       raised.push_back(raisedBy([&] { rti.connect(other, HLA_EVOKED, configuration); }));
       raised.push_back(raisedBy([&] { rti.connect(other, HLA_EVOKED, credentials); }));
-      // Whatever else is wrong with the call.
-      raised.push_back(
-         raisedBy([&] { rti.connect(other, static_cast<CallbackModel>(7), configuration, credentials); }));
+      raised.push_back(raisedBy([&] { rti.connect(other, HLA_EVOKED, configuration, credentials); }));
       raised.push_back(raisedBy([&] { rti.disconnect(); }));
       raised.push_back(raisedBy([&] { rti.joinFederationExecution(L"type", L"federation"); }));
+      // Whatever else is wrong with the call.
       raised.push_back(
          raisedBy([&] { rti.joinFederationExecution(L"name", L"type", L"federation", {L"no such file"}); }));
-      raised.push_back(raisedBy([&] { rti.resignFederationExecution(static_cast<ResignAction>(77)); }));
+      raised.push_back(raisedBy([&] { rti.resignFederationExecution(static_cast<ResignAction>(7)); }));
       raised.push_back(raisedBy([&] { rti.evokeCallback(0); }));
       raised.push_back(raisedBy([&] { rti.evokeMultipleCallbacks(0, 0); }));
       mock.reply("GetFederateNameResponse", onTheWire(1, "myself"));
@@ -737,4 +736,49 @@ TEST_CASE("a callback evokes the callbacks of another connection of the same fed
    synchronized(second, "inner");
    first.rti().evokeCallback(0);
    CHECK(labels == std::vector<std::wstring>{L"outer", L"inner", L"outer again"});
+}
+
+TEST_CASE("the end of an ambassador frees a thread that waits for the RTI")
+{
+   NullFederateAmbassador federate;
+   Mock mock;
+   mock.connect(federate);
+   mock.join();
+   mock.replyNothing();
+   std::string raised;
+   std::thread waiting([&] { raised = raisedBy([&] { mock.rti().getFederateName(sample<FederateHandle>(1)); }); });
+   REQUIRE(eventually([&] { return !mock.requests().empty(); }));
+   mock.close();
+   waiting.join();
+   CHECK(raised == "NotConnected");
+}
+
+TEST_CASE("Disconnect and close wait for a Connect in progress on another thread")
+{
+   for (bool const closes : {false, true}) {
+      CAPTURE(closes);
+      Acting federate;
+      Mock mock;
+      mock.replyNothing();
+      std::thread connecting([&] {
+         // Without an answer it fails once the test ends the link.
+         raisedBy([&] { mock.connect(federate); });
+      });
+      REQUIRE(eventually([&] { return !mock.requests().empty(); }));
+      std::atomic<bool> ended{false};
+      std::thread ending([&] {
+         if (closes) {
+            mock.close();
+         } else {
+            mock.rti().disconnect();
+         }
+         ended = true;
+      });
+      // The Connect has not returned: it cannot before the link ends below.
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      CHECK_FALSE(ended);
+      mock.loseConnection("the end of the test");
+      connecting.join();
+      ending.join();
+   }
 }

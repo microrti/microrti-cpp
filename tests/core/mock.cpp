@@ -65,6 +65,17 @@ namespace tests
       check(mrti_mock_push_exception(_id, lend(name), lend(details), failure.out()), failure);
    }
 
+   void Mock::replyNothing()
+   {
+      CoreBuffer failure;
+      check(mrti_mock_push_no_reply(_id, failure.out()), failure);
+   }
+
+   void Mock::close()
+   {
+      dynamic_cast<Ambassador&>(*_rti).close();
+   }
+
    void Mock::callback(std::string const& type, std::string const& content)
    {
       callbackOctets(onTheWire(Schema::get().alternative("CallbackRequest", type).number, content));

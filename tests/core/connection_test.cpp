@@ -21,6 +21,15 @@
 #include "doctest.h"
 #include "foundation/exception_names.h"
 
+#if defined(__has_feature)
+#if __has_feature(undefined_behavior_sanitizer) || __has_feature(address_sanitizer)
+#define MICRORTI_UNDEFINED_BEHAVIOR_CHECKED
+#endif
+#endif
+#ifdef __SANITIZE_ADDRESS__
+#define MICRORTI_UNDEFINED_BEHAVIOR_CHECKED
+#endif
+
 using namespace tests;
 using microrti::internal::toUtf8;
 
@@ -135,10 +144,16 @@ TEST_CASE("the exceptions of Connect and Disconnect")
                    [&](Mock& mock) { mock.rti().connect(federate, HLA_EVOKED, configuration, credentials); });
 
    Mock mock;
+#ifndef MICRORTI_UNDEFINED_BEHAVIOR_CHECKED
+   // No program has a CallbackModel of another value without an undefined conversion; compilers let it through, and
+   // the library does not take it for one of the two models.
    CallbackModel const none = static_cast<CallbackModel>(2);
    CHECK(raisedBy([&] { mock.rti().connect(federate, none); }) == "UnsupportedCallbackModel");
    mock.connect(federate);
    CHECK(raisedBy([&] { mock.rti().connect(federate, none); }) == "AlreadyConnected");
+#else
+   mock.connect(federate);
+#endif
    mock.join();
    mock.replyException("FederateIsExecutionMember", "why");
    CHECK(raisedBy([&] { mock.rti().disconnect(); }) == "FederateIsExecutionMember");

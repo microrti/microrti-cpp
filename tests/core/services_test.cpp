@@ -422,10 +422,12 @@ TEST_CASE("the enumerations of the API and of the Federate Protocol")
 
 TEST_CASE("a value that is no enumerator")
 {
+   // Each within the range of its type, that of the bits of the greatest enumerator: a conversion of a number out
+   // of that range would be undefined.
    NullFederateAmbassador federate;
    Mock mock;
    OrderType const order = static_cast<OrderType>(3);
-   ServiceGroup const group = static_cast<ServiceGroup>(9);
+   ServiceGroup const group = static_cast<ServiceGroup>(7);
    ObjectClassHandle const objectClass = sample<ObjectClassHandle>(1);
    AttributeHandleSet const attributes = sample<AttributeHandleSet>(2);
    auto const refused = [&](char const* expected) {
@@ -442,7 +444,7 @@ TEST_CASE("a value that is no enumerator")
       std::string const groupRefusal = expected[0] == '\0' ? "InvalidServiceGroup" : expected;
       CHECK(raises([&] { mock.rti().getOrderName(order); }) == orderRefusal);
       CHECK(raises([&] { mock.rti().normalizeServiceGroup(group); }) == groupRefusal);
-      CHECK(raises([&] { mock.rti().setAutomaticResignDirective(static_cast<ResignAction>(-1)); }) ==
+      CHECK(raises([&] { mock.rti().setAutomaticResignDirective(static_cast<ResignAction>(6)); }) ==
             (expected[0] == '\0' ? "InvalidResignAction" : expected));
       // This one documents no exception for it.
       std::string const other = expected[0] == '\0' ? "RTIinternalError" : expected;

@@ -35,6 +35,8 @@ namespace tests
       {
          return _id;
       }
+      // Ends the connection without Disconnect.
+      void close();
       // Ends the ambassador; the numbers of the scripted link go with it.
       void release()
       {
@@ -50,6 +52,9 @@ namespace tests
       void replyOctets(std::string const& callResponse);
       // ... or with an exception.
       void replyException(std::string const& name, std::string const& details);
+
+      // ... or not at all: the call waits for the end of the connection.
+      void replyNothing();
 
       void callback(std::string const& type, std::string const& content);
       void callbackOctets(std::string const& callbackRequest);

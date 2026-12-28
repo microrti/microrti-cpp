@@ -176,6 +176,11 @@ namespace microrti
          H decodeHandle(VariableLengthData const& encodedValue) const;
 
          std::int64_t const _id;
+         // One Connect, Disconnect or close at a time: the core does not take the end of a connection while another
+         // thread connects. Never locked within a callback of this ambassador, which whoever holds it may be
+         // waiting for. The destructor needs it as little as any other object's: nobody else may use the
+         // ambassador then, and the core takes that end at any time.
+         std::mutex _lifecycle;
          mutable std::mutex _mutex;
          // The logical time implementation of the latest Join that returned; empty while another one lasts.
          std::wstring _timeName;
