@@ -7,6 +7,7 @@
 #include <RTI/Exception.h>
 #include <RTI/libfedtime/LogicalTimeFactoryFactory.h>
 
+#include "core/callback_failure.h"
 #include "core/failure.h"
 #include "core/federate_gate.h"
 #include "foundation/text.h"
@@ -54,10 +55,11 @@ namespace microrti
          };
          thread_local InProgress const* InProgress::innermost = nullptr;
 
-         void deliver(Delivery& delivery, Octets request, Octets timeName)
+         // `alternative` becomes the number of the callback as soon as it is known.
+         void deliver(Delivery& delivery, Octets request, Octets timeName, int& alternative)
          {
             Reader reader(request);
-            int const alternative = reader.next();
+            alternative = reader.next();
             if (alternative == 0) {
                throw WireError("a callback request without a callback");
             }
@@ -128,19 +130,33 @@ namespace microrti
       void microrti_deliver_callback(void* context, mrti_bytes request, mrti_bytes timeName, mrti_buffer* failure)
       {
          try {
+            int alternative = 0;
+            CallbackFailure thrown;
             try {
                deliver(*static_cast<Delivery*>(context), Octets(request.data, request.length),
-                       Octets(timeName.data, timeName.length));
+                       Octets(timeName.data, timeName.length), alternative);
+               return;
+            } catch (WireError const& error) {
+               // The octets of the RTI, or a time the federate's own library does not decode: no exception of the
+               // federate ambassador, which was not called.
+               thrown.exception = L"RTIinternalError";
+               thrown.text = fromUtf8(error.what());
+               report(failure, error.what());
             } catch (Exception const& error) {
-               std::wstring const name = error.name();
-               std::wstring const text = error.what();
+               thrown.exception = error.name();
+               thrown.text = error.what();
                // FederateInternalError is the name the RTI is told anyway.
-               report(failure, toUtf8(name == L"FederateInternalError" ? text : name + L": " + text));
+               bool const known = thrown.exception == L"FederateInternalError";
+               report(failure, toUtf8(known ? thrown.text : thrown.exception + L": " + thrown.text));
             } catch (std::exception const& error) {
+               thrown.exception = L"std::exception";
+               thrown.text = fromUtf8(error.what());
                report(failure, error.what());
             } catch (...) {
                report(failure, "the federate ambassador threw something that is no exception class");
             }
+            thrown.callback = nameOfCallback(alternative);
+            tellCallbackFailure(thrown);
          } catch (...) {
             // Making the text failed as well.
             static std::uint8_t const text[] = "the federate ambassador threw an exception";

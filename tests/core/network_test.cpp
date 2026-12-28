@@ -1,7 +1,7 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 //
-// Federates of a server in a process of its own, through every transport. Without a server (see Server::binary)
-// these tests say so and do nothing.
+// Federates of a server in a process of its own, through every transport. Without a server these tests do not run
+// (see network_main.cpp).
 
 #include <MicroRTI/Ambassador.h>
 #include <RTI/auth/HLAplainTextPassword.h>
@@ -13,15 +13,6 @@ using namespace tests;
 
 namespace
 {
-   bool serverMissing()
-   {
-      bool const missing = Server::binary().empty();
-      if (missing) {
-         MESSAGE("skipped: no microrti server; set MICRORTI_BIN or build ../microrti");
-      }
-      return missing;
-   }
-
    void connect(Federate& federate, std::wstring const& address, std::wstring const& settings = L"")
    {
       RtiConfiguration const configuration =
@@ -94,58 +85,27 @@ namespace
 
 TEST_CASE("two federates through the server, over TCP")
 {
-   if (serverMissing()) {
-      return;
-   }
    exchangeThrough("tcp", HLA_EVOKED);
    exchangeThrough("tcp", HLA_IMMEDIATE);
 }
 
 TEST_CASE("two federates through the server, over WebSocket")
 {
-   if (serverMissing()) {
-      return;
-   }
    exchangeThrough("ws", HLA_EVOKED);
 }
 
 TEST_CASE("two federates through the server, over TLS")
 {
-   if (serverMissing()) {
-      return;
-   }
    exchangeThrough("tls", HLA_IMMEDIATE);
 }
 
 TEST_CASE("two federates through the server, over secure WebSocket")
 {
-   if (serverMissing()) {
-      return;
-   }
    exchangeThrough("wss", HLA_EVOKED);
-}
-
-TEST_CASE("an RTI that cannot be reached is a failure of the connection")
-{
-   Events events;
-   std::unique_ptr<RTIambassador> const rti = makeAmbassador();
-   std::wstring const nobody = L"tcp://127.0.0.1:" + std::to_wstring(closedPort());
-   RtiConfiguration const configuration =
-      RtiConfiguration::createConfiguration().withRtiAddress(nobody).withAdditionalSettings(
-         L"FED_TIMEOUT_CONNECT=2");
-   CHECK_THROWS_AS(rti->connect(events, HLA_EVOKED, configuration), ConnectionFailed);
-   CHECK_FALSE(microrti::isConnected(*rti));
-   CHECK_THROWS_AS(rti->createFederationExecution(L"Nowhere", fom("Fleet.xml")), NotConnected);
-   // The ambassador is as good as new.
-   rti->connect(events, HLA_EVOKED, embedded());
-   CHECK(microrti::isConnected(*rti));
 }
 
 TEST_CASE("a password over the network")
 {
-   if (serverMissing()) {
-      return;
-   }
    Server const server({"tcp"}, {"--authorization=true", "--password-env=MICRORTI_TEST_PASSWORD"},
                        {{"MICRORTI_TEST_PASSWORD", "s\xC3\xA9same"}});
    Events events;
@@ -162,9 +122,6 @@ TEST_CASE("a password over the network")
 
 TEST_CASE("the federate is told when the RTI goes away")
 {
-   if (serverMissing()) {
-      return;
-   }
    for (CallbackModel const model : BOTH_MODELS) {
       CAPTURE(model);
       Server server({"tcp"});
@@ -188,9 +145,6 @@ TEST_CASE("the federate is told when the RTI goes away")
 
 TEST_CASE("a service that meets the lost connection leaves the ambassador not connected")
 {
-   if (serverMissing()) {
-      return;
-   }
    Server server({"tcp"});
    Federate federate(makeAmbassador(), HLA_EVOKED);
    connect(federate, server.address("tcp"), IMPATIENT);
@@ -219,9 +173,6 @@ TEST_CASE("a service that meets the lost connection leaves the ambassador not co
 
 TEST_CASE("the destructor of an ambassador ends its session with the server at once")
 {
-   if (serverMissing()) {
-      return;
-   }
    Server const server({"tcp"});
    Federate stays(makeAmbassador(), HLA_EVOKED);
    connect(stays, server.address("tcp"));

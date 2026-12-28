@@ -44,6 +44,9 @@ namespace microrti
       // Invokes the method of the federate ambassador for one alternative of CallbackRequest (generated).
       void dispatch(rti1516_2025::FederateAmbassador& receiver, CallbackTimes& times, int alternative, Reader r);
 
+      // The method of the federate ambassador for one alternative (generated); empty for a number that is none.
+      wchar_t const* nameOfCallback(int alternative);
+
       // The logical time implementation of the callback the calling thread is delivering for this ambassador;
       // empty without one.
       std::wstring timeNameOfCallback(std::int64_t ambassador);
