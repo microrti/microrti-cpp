@@ -217,3 +217,33 @@ TEST_CASE("the octets of a conveyed region are read with care")
    CHECK_THROWS_AS(conveyedDimensions(malformed), InvalidRegion);
    CHECK(malformed.toString() == L"RegionHandle(conveyed, malformed)");
 }
+
+TEST_CASE("a region whose dimension has the octets of a region is written without going into it")
+{
+   // As another federate may send it in a value, nested as deep as it likes: here a hundred thousand times.
+   auto const number = [](std::size_t value) {
+      std::string octets;
+      for (int shift = 24; shift >= 0; shift -= 8) {
+         octets += static_cast<char>(static_cast<unsigned char>(value >> shift));
+      }
+      return octets;
+   };
+   std::string const magic = "MicroRTI/conveyed-region/1:";
+   std::size_t const levels = 100000;
+   std::size_t const each = magic.size() + 16;
+   std::string octets;
+   for (std::size_t level = 1; level <= levels; ++level) {
+      octets += magic + number(1) + number(each * (levels - level) + 1);
+   }
+   octets += "x";
+   for (std::size_t level = 0; level < levels; ++level) {
+      octets += number(3) + number(7);
+   }
+   RegionHandle const region = make<RegionHandle>(octets);
+   DimensionHandleSet const dimensions = conveyedDimensions(region);
+   REQUIRE(dimensions.size() == 1);
+   std::wstring const inner = dimensions.begin()->toString();
+   CHECK(inner.compare(0, 24, L"DimensionHandle(4d696372") == 0);
+   CHECK(inner.size() == 2 * dimensions.begin()->encodedLength() + 17);
+   CHECK(region.toString() == L"RegionHandle(conveyed " + inner + L"=[3, 7))");
+}
