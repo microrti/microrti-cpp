@@ -70,8 +70,6 @@ foreach (library rti fedtime authorizer)
 endforeach ()
 
 target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:microrti_core_c> Threads::Threads)
-# The core is a file, for the linker as for the option -load_hidden.
-set_target_properties(microrti_rti PROPERTIES LINK_DEPENDS "${MICRORTI_CORE_PATH}")
 if (TARGET microrti_core_build)
    add_dependencies(microrti_rti microrti_core_build)
 endif ()
@@ -88,9 +86,17 @@ if (WIN32)
    # The DLL of the core goes where the one of the RTI library goes: $<TARGET_RUNTIME_DLLS:...> of a federate
    # names it with the three others.
    target_link_libraries(microrti_rti INTERFACE MicroRTI::core)
-   add_custom_command(TARGET microrti_rti POST_BUILD
+   # Looked at by each build, not when the RTI library is linked: a core compiled again leaves its import library
+   # as it was, and nothing is linked.
+   add_custom_target(microrti_core_dll
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:microrti_rti>"
       COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MICRORTI_CORE_PATH}" "$<TARGET_FILE_DIR:microrti_rti>"
       VERBATIM)
+   if (TARGET microrti_core_build)
+      add_dependencies(microrti_core_dll microrti_core_build)
+   endif ()
+   add_dependencies(microrti_rti microrti_core_dll)
+   add_dependencies(microrti_core_c microrti_core_dll)
 elseif (APPLE)
    # A program for macOS remembers which library it found each symbol in. One that calls LogicalTimeFactoryFactory
    # or AuthorizerFactoryFactory itself, linked to an RTI library that has them too, would not start with this one
@@ -133,7 +139,8 @@ foreach (library fedtime authorizer)
       LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins"
       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins")
    # By its linker file, not as a target: nothing of the package names it.
-   target_link_libraries(microrti_rti PRIVATE "$<BUILD_INTERFACE:$<TARGET_LINKER_FILE:microrti_${library}_standin>>")
+   target_link_libraries(microrti_rti PRIVATE
+      "$<BUILD_INTERFACE:$<TARGET_LINKER_FILE:microrti_${library}_standin>>")
    add_dependencies(microrti_rti microrti_${library}_standin)
    target_link_libraries(microrti_${library} PUBLIC microrti_rti)
 endforeach ()

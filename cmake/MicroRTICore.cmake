@@ -89,6 +89,9 @@ if (WIN32)
 elseif (APPLE)
    # -load_hidden: the symbols of the core stay out of those the RTI library exports.
    target_link_options(microrti_core_c INTERFACE "LINKER:-load_hidden,${MICRORTI_CORE_PATH}")
+   # CMake sees an option there, not a file: what holds the core is to be linked again when the core is compiled
+   # again.
+   set_property(TARGET microrti_core_c APPEND PROPERTY INTERFACE_LINK_DEPENDS "${MICRORTI_CORE_PATH}")
    target_link_libraries(microrti_core_c INTERFACE ${MICRORTI_CORE_SYSTEM_LIBRARIES})
 else ()
    target_link_libraries(microrti_core_c INTERFACE MicroRTI::core)
