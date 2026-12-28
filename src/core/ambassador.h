@@ -157,7 +157,7 @@ namespace microrti
          // False, and the time untouched, when the answer is that there is none.
          bool readTimeQueryInto(Response const& response, LogicalTime& time) const;
          bool isOfTheFederation(std::wstring const& implementationName) const;
-         // The implementation of the federation execution joined; that of the latest one, or empty, when not joined.
+         // The implementation of the federation execution joined; when not joined, that of the latest one or empty.
          std::wstring timeName() const;
          std::wstring knownTimeName() const;
          void setTimeName(std::wstring const& name);

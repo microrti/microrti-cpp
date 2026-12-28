@@ -1,7 +1,206 @@
 # MicroRTI for C++
 
 A federate client for HLA 4 in C++: the standard C++ API of IEEE Std 1516.1-2025 (headers `RTI/...`,
-namespace `rti1516_2025`), on top of the Rust client of [MicroRTI](https://github.com/microrti/microrti),
-with an RTI inside the process for tests, demonstrations and simulation campaigns.
+namespace `rti1516_2025`), on top of the Rust client of [MicroRTI](https://github.com/microrti/microrti).
+A federate written against the standard API only changes its library.
 
-Under construction: nothing is released yet.
+* **every service** of `RTIambassador` (clauses 4 to 10) and every callback of `FederateAmbassador`,
+  generated from the Federate Protocol definition files of the standard, each service with exactly the
+  exceptions its declaration documents;
+* **the logical times** `HLAinteger64Time` and `HLAfloat64Time`, and **the encoding helpers** of
+  `RTI/encoding/`: both are compared octet for octet with the Rust crates of MicroRTI; and **the logical time
+  implementations of the federate**, a logical time library of its own in the place of this one (12.12.1.1);
+* **any HLA 4 RTI** that speaks the Federate Protocol (12.13), over TCP, TLS, WebSocket or secure WebSocket;
+* **an RTI inside the process** (the RTI address `embedded:`, or `microrti::EmbeddedRti`) for tests,
+  demonstrations and simulation campaigns: federates talk to each other without any server;
+* both **callback models**, `HLA_EVOKED` and `HLA_IMMEDIATE`;
+* **the names of the standard**: the three libraries (`rti`, `fedtime`, `authorizer`) export every symbol the
+  standard headers declare, under the file names of SISO-REF-080. A program linked to the libraries of
+  another HLA 4 RTI, built with a compatible compiler, runs with these without being compiled again.
+
+It needs C++14 and nothing but the C++ library: GCC 8, Clang, Xcode 16.4 or Visual Studio 2022, or newer, on
+Linux, macOS and Windows, on x86-64 and ARM64.
+
+## Status
+
+Under construction: nothing is released yet. The version in preparation is 0.1.0.
+
+## A first federation
+
+Two federates share a federation execution on the RTI inside the process; one sends an interaction, the
+other receives it. The program is [`examples/hello/hello.cpp`](examples/hello/hello.cpp):
+
+```sh
+cmake -S . -B build
+cmake --build build -j 4 --target hello
+build/examples/hello                       # received: hello, federation
+```
+
+Its heart, with the standard API alone:
+
+```cpp
+RtiConfiguration const embedded = RtiConfiguration::createConfiguration().withRtiAddress(L"embedded:");
+NullFederateAmbassador deaf;
+Listener heard;   // a FederateAmbassador whose receiveInteraction prints the text
+std::unique_ptr<RTIambassador> const speaker = RTIambassadorFactory().createRTIambassador();
+std::unique_ptr<RTIambassador> const listener = RTIambassadorFactory().createRTIambassador();
+speaker->connect(deaf, HLA_EVOKED, embedded);
+listener->connect(heard, HLA_EVOKED, embedded);
+
+speaker->createFederationExecution(L"Hello", L"Hello.xml");
+speaker->joinFederationExecution(L"speaker", L"example", L"Hello");
+listener->joinFederationExecution(L"listener", L"example", L"Hello");
+
+InteractionClassHandle const greeting = speaker->getInteractionClassHandle(L"Greeting");
+ParameterHandle const text = speaker->getParameterHandle(greeting, L"Text");
+heard.text = text;
+speaker->publishInteractionClass(greeting);
+listener->subscribeInteractionClass(greeting);
+
+std::string const said = "hello, federation";
+ParameterHandleValueMap values;
+values[text] = VariableLengthData(said.data(), said.size());
+speaker->sendInteraction(greeting, values, VariableLengthData());
+
+while (!heard.greeted) {
+   listener->evokeCallback(1.0);   // HLA_EVOKED: the callbacks are delivered here, on this thread
+}
+```
+
+[`examples/chat/chat.cpp`](examples/chat/chat.cpp) is a chat room on a federation execution; it encodes its
+values with the encoding helpers and shares its room with the `chat` federates of MicroRTI in other
+languages:
+
+```sh
+microrti --listen tcp://127.0.0.1:15164    # an RTI, in another terminal
+build/examples/chat --name alice --rti tcp://127.0.0.1:15164
+```
+
+## In a CMake project
+
+With an installed package (`cmake --install build --prefix <directory>`, and that directory in
+`CMAKE_PREFIX_PATH`):
+
+```cmake
+find_package(MicroRTI REQUIRED)
+add_executable(federate federate.cpp)
+target_link_libraries(federate PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer)
+```
+
+Or with the sources, which need Rust (see [Building](#building)):
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(MicroRTI GIT_REPOSITORY https://github.com/microrti/microrti-cpp GIT_TAG main)
+FetchContent_MakeAvailable(MicroRTI)
+```
+
+## Reaching an RTI
+
+The RTI address of the `RtiConfiguration` given to Connect selects the RTI:
+
+| RTI address | RTI |
+| --- | --- |
+| `tcp://host:port`, `host:port`, `host` | an HLA 4 RTI over the Federate Protocol on TCP |
+| `tls://host:port` | the same over TLS 1.3 |
+| `ws://host:port/path`, `wss://host:port/path` | the same over WebSocket and secure WebSocket |
+| `embedded:` | the RTI inside this process, created the first time it is named |
+| a scheme given to `EmbeddedRti::registerScheme` | that embedded RTI |
+
+The additional settings of the configuration take the settings of the Federate Protocol (`FED_TIMEOUT_CONNECT`
+and the others) and of TLS (`TLS_TRUST_ANCHORS`, a PEM file, and `TLS_SERVER_NAME`; without trust anchors TLS
+encrypts and does not authenticate the RTI), one `NAME=value` per line; the `ConfigurationResult` tells what was
+done with them. Connect without a configuration reaches the default address, `tcp://localhost:15164`.
+
+`microrti::EmbeddedRti` ([`MicroRTI/EmbeddedRti.h`](include/MicroRTI/EmbeddedRti.h)) gives more control over an
+RTI inside the process: a password, the period of its wall-clock work, an address scheme of its own, and which
+FOM modules named by URL it reads.
+
+```cpp
+microrti::EmbeddedRti rti(microrti::EmbeddedRti::Settings().withPassword(L"open sesame"));
+std::unique_ptr<RTIambassador> ambassador = rti.createRTIambassador();
+ambassador->connect(federateAmbassador, HLA_IMMEDIATE, HLAplainTextPassword(L"open sesame"));
+```
+
+## What the standard leaves to the library
+
+* **FOM module designators.** The strings given to Create and Join Federation Execution are file paths or URIs
+  (12.12.5). A path or a `file:` URI names a file of the federate: the library reads it and sends its content,
+  which every RTI accepts; a ZIP archive is sent as a compressed module. Any other URL (`http:`, `https:`) is sent
+  as it is and read by the RTI, on its own host, if it reads URLs of that scheme. The standard does not say whose
+  file a `file:` URI names when the federate and the RTI are on different machines; here it is the federate's.
+* **Callback threads.** With `HLA_EVOKED`, callbacks run on the thread that invokes Evoke Callback or Evoke
+  Multiple Callbacks. With `HLA_IMMEDIATE`, they run on a thread of the ambassador, one per connection. Callbacks of
+  one federate never run concurrently, and a callback may invoke any service but the six of 12.8. A federate
+  ambassador given to several RTI ambassadors is called by one of them at a time. Whatever a callback throws is
+  reported to the RTI as `FederateInternalError` and does not stop the delivery.
+* **The end of an ambassador.** Its destructor ends the connection, whatever the state of the federate: the RTI
+  resigns a federate still joined with its Automatic Resign Directive (4.1.6). It waits for the callback in
+  progress, so that the federate ambassador may be destroyed next; within a callback of the ambassador itself it does
+  not wait, and nothing is delivered afterwards. The federate ambassador must live until then.
+* **Exceptions.** Each service raises the exceptions its declaration documents. Another one that the RTI answers
+  becomes an `RTIinternalError` that names it: `CouldNotCreateLogicalTimeFactory`, for one, is documented for the
+  Create Federation Execution without a MIM only. An argument that is no enumerator raises the exception of the
+  service for it (`InvalidResignAction`, `UnsupportedCallbackModel`...), or `RTIinternalError` where there is none.
+* **Default arguments.** An empty logical time implementation name, update rate designator, MIM designator or set of
+  additional FOM modules is not sent: the RTI applies its own default.
+* **Logical times.** The federation execution names its logical time implementation (4.1.5), and the library takes
+  the factory of that name from `LogicalTimeFactoryFactory`. Without one, Join resigns at once and raises
+  `CouldNotCreateLogicalTimeFactory`. A time of another implementation is no time of the federation execution: a
+  service that takes it raises `InvalidLogicalTime` or `InvalidLookahead`, unless an exception listed after these
+  applies (1.6), and a query given such a time to fill raises `RTIinternalError`.
+* **Conveyed regions** (9.1.7) are region handles the library makes from the ranges the Federate Protocol carries;
+  they answer Get Dimension Handle Set and Get Range Bounds and nothing else.
+* **Extensions** ([`MicroRTI/Ambassador.h`](include/MicroRTI/Ambassador.h)). `microrti::closeConnection` ends the
+  connection without Disconnect, whatever the state of the federate, and `microrti::isConnected` tells whether there
+  is one.
+
+## Limits
+
+* A process that ends without the destructor of a connected ambassador (`std::exit` with the ambassador in a local
+  variable, a signal) does not tell the RTI: an RTI reached over the network may keep the federate joined until the
+  session times out, as for a connection that may come back (12.13).
+* Two callbacks in progress on two threads, each of which ends the connection of the other's ambassador, wait for
+  each other for ever. End the other connections from a thread that delivers no callback.
+* Two threads that evoke callbacks of one ambassador at once take turns: the second waits for the first to return,
+  even with a minimum time of zero.
+* A service waits for the answer of the RTI without a time limit of its own.
+* Where `unsigned long` has 64 bits, `RangeBounds` above 4294967295 do not fit the Federate Protocol: Set Range Bounds
+  refuses them with `InvalidRangeBound`.
+* Authorization is the RTI's: the library presents the `Credentials` of the federate. The authorization library holds
+  the predefined `HLAauthorizer` of the standard, for programs that ask for it.
+* The library stays loaded until the end of the process, also after a `dlclose`; on Windows, `FreeLibrary` must not
+  unload it.
+
+## Building
+
+A build needs CMake 3.19 or newer, a C++14 compiler and [Rust](https://rustup.rs/) 1.88 or newer: `cargo` compiles
+the core (`native/`), on the crates of MicroRTI that `native/Cargo.toml` names.
+
+```sh
+cmake -S . -B build
+cmake --build build -j 4
+ctest --test-dir build --output-on-failure -j 4
+cmake --install build --prefix <directory>
+```
+
+| Option of CMake | Effect |
+| --- | --- |
+| `BUILD_SHARED_LIBS=OFF` | static libraries |
+| `MICRORTI_CORE_LIBRARY=<file>` | takes a core already built, and needs no Rust |
+| `MICRORTI_BUILD_TESTS=OFF`, `MICRORTI_BUILD_EXAMPLES=OFF` | neither tests nor examples |
+| `MICRORTI_WERROR=ON` | the warnings of the compiler are errors |
+| `MICRORTI_COMPILER_MARKER=<marker>` | the compiler marker in the file names of the libraries |
+
+The network tests need the `microrti` server of MicroRTI: the file named by the environment variable
+`MICRORTI_BIN`, or the one of a checkout of the MicroRTI repository built next to this one. They are skipped
+otherwise. The names of the libraries, the archives of a version and what is tried before one is published:
+[`docs/RELEASING.md`](docs/RELEASING.md).
+
+Most of the services, the callbacks and the enumerations in `src/core/` are generated by `tools/gen_cpp.py` from
+`proto/` and the C++ API; see [`AGENTS.md`](AGENTS.md).
+
+## Licence
+
+Apache-2.0, see [`LICENSE`](LICENSE). The C++ API in `include/RTI/` and the files of `proto/` are IEEE material,
+reprinted with permission from IEEE 1516.1(TM)-2025 (see [`NOTICE`](NOTICE)).
