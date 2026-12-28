@@ -184,3 +184,61 @@ jobs:
           name: logs-${{ matrix.name }}
           path: build/Testing/Temporary/*.log
           if-no-files-found: ignore
+
+  # The memory and the threads of the C++ layer, with the tests of every part. The federate of tests/package too.
+  sanitizers:
+    name: sanitizer ${{ matrix.sanitizer }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sanitizer: address-undefined
+            flags: -fsanitize=address,undefined -fno-sanitize-recover=all
+          - sanitizer: thread
+            flags: -fsanitize=thread
+            # The sanitizer has to see the locks of the core: it is compiled with it, standard library included,
+            # which takes a nightly toolchain.
+            nightly: nightly-2026-12-20
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the toolchain
+        env:
+          TOOLCHAIN: ${{ matrix.nightly || 'stable' }}
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --component rust-src
+          rustup default "$TOOLCHAIN"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/target
+          key: sanitizer-${{ matrix.sanitizer }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: sanitizer-${{ matrix.sanitizer }}-
+      - name: Build the core with the thread sanitizer
+        if: matrix.nightly
+        working-directory: native
+        env:
+          RUSTFLAGS: -Zsanitizer=thread
+          TARGET: x86_64-unknown-linux-gnu
+        run: |
+          # Without the optimization of the whole program, which has nothing to tell here and takes minutes.
+          cargo rustc -Zbuild-std --release --locked --lib --crate-type staticlib --target "$TARGET" \
+            --config profile.release.lto=false --config profile.release.codegen-units=16
+          echo "CORE=$PWD/target/$TARGET/release/libmicrorti_core.a" >> "$GITHUB_ENV"
+          # The addresses this sanitizer expects.
+          sudo sysctl vm.mmap_rnd_bits=28
+      - name: Build and test
+        env:
+          FLAGS: ${{ matrix.flags }}
+        run: |
+          cmake -S . -B build -DMICRORTI_WERROR=ON "-DMICRORTI_CORE_LIBRARY=${CORE-}" \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_C_FLAGS=$FLAGS"
+          cmake --build build
+          ctest --test-dir build --output-on-failure --parallel 2

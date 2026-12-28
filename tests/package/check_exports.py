@@ -55,14 +55,15 @@ def reexported(library, symbols):
 
 def owner(name):
     """The namespace of the public headers a symbol is in, and the class or function there; or None."""
-    if name.startswith("?"):  # Microsoft: the qualified name is written from the inside out.
-        found = re.search(r"(\w+|\?\?\w)@(%s)@@" % "|".join(NAMESPACES), name)
-        if not found:
-            return None
-        inner = found.group(1)
-        # An operator or a member written before its class: ??0Class@space@@, ??_7Class@space@@.
-        special = re.match(r"\?\?(?:_?[0-9A-Z])?(\w+)@(?:%s)@@" % "|".join(NAMESPACES), name)
-        return found.group(2), special.group(1) if special else inner
+    spaces = "|".join(NAMESPACES)
+    if name.startswith("?"):
+        # Microsoft writes the qualified name from the inside out, an operator first and without a separator:
+        # ?member@Class@space@@, ??0Class@space@@ (a constructor), ??_7Class@space@@ (a table), ??6space@@ (<<).
+        operator = re.match(r"\?\?_?[0-9A-Z](%s)@@" % spaces, name)
+        if operator:
+            return operator.group(1), "operator"
+        found = re.match(r"\?(?:\?_?[0-9A-Z])?(?:\w+@)*?(\w+)@(%s)@@" % spaces, name)
+        return (found.group(2), found.group(1)) if found else None
     found = re.match(r"_Z(?:T[VISTC]|T[hv]n?[0-9n_]+)?N[KVrRO]*(\d+)", name)
     if not found:
         return None
@@ -80,7 +81,6 @@ class Headers:
     """The declarations of the public headers, as Clang reads them."""
 
     def __init__(self, include, clang):
-        self.classes = set()  # (namespace, name)
         self.functions = {}  # linker name: (library, readable name)
         self.unmarked = []  # declared, not defined, and not marked for export
         headers = sorted(h.relative_to(include).as_posix() for h in include.rglob("*.h"))
@@ -105,8 +105,6 @@ class Headers:
         kind, name = node.get("kind"), node.get("name", "")
         inner = node.get("inner", [])
         marked = marked or any(i.get("kind") in ("VisibilityAttr", "DLLExportAttr") for i in inner)
-        if kind in ("CXXRecordDecl", "EnumDecl", "FunctionDecl", "CXXMethodDecl") and not path:
-            self.classes.add((space, name))
         if kind == "CXXRecordDecl":
             for child in inner:
                 self.read(child, space, path + [name], marked)
