@@ -32,6 +32,16 @@ namespace
       return std::regex_replace(single, std::regex("^ | $"), "");
    }
 
+   // By hand: a regular expression needs too deep a recursion for long comments with some libraries.
+   std::string withoutComments(std::string text)
+   {
+      for (size_t start = 0; (start = text.find("/*", start)) != std::string::npos;) {
+         size_t const end = text.find("*/", start);
+         text.erase(start, end == std::string::npos ? end : end + 2 - start);
+      }
+      return text;
+   }
+
    std::vector<std::string> parameters(std::string const& list)
    {
       std::vector<std::string> found;
@@ -58,7 +68,7 @@ namespace
 
    Functions ofTheHeader()
    {
-      std::string const text = std::regex_replace(file("/include/microrti_core.h"), std::regex("/\\*[^*]*\\*+([^/*][^*]*\\*+)*/"), "");
+      std::string const text = withoutComments(file("/include/microrti_core.h"));
       std::regex const declaration("(\\w+) (mrti_\\w+)\\(([^)]*)\\);");
       std::regex const parameter("(.*\\W)\\w+");
       Functions functions;
@@ -91,7 +101,8 @@ namespace
          {"Option<Deliver>", "mrti_deliver"},
          {"Option<Release>", "mrti_release"}};
       std::string const text = file("/src/ffi.rs");
-      std::regex const definition("#\\[unsafe\\(no_mangle\\)\\][^{]*?extern \"C\" fn (\\w+)\\(([^)]*)\\)( -> (\\w+))? \\{");
+      std::regex const definition("#\\[unsafe\\(no_mangle\\)\\][^{]*?extern \"C\" fn (\\w+)"
+                                  "\\(([^)]*)\\)( -> (\\w+))? \\{");
       Functions functions;
       for (std::sregex_iterator it(text.begin(), text.end(), definition), end; it != end; ++it) {
          std::vector<std::string> types;

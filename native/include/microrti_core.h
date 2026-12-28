@@ -32,7 +32,8 @@
  *   called by the same thread once this callback has returned (with MRTI_EVOKED, before the evoke function
  *   returns).
  * - A mrti_connect in progress on another thread is neither interrupted nor waited for. If the ambassador
- *   is freed meanwhile, it fails, whatever the RTI answered, and releases its context as it does then.
+ *   is freed meanwhile, it fails, whatever the RTI answered, and releases its context as it does then. Do
+ *   not call mrti_disconnect or mrti_close at that moment: the new connection might get no callbacks.
  *
  * Another thread inside a function of an ambassador that is closed or freed is not in danger: a service
  * fails with NotConnected, an evoke function returns.

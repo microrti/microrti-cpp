@@ -86,7 +86,8 @@ TEST_CASE("the password of an RTI")
 {
    int64_t id = 0;
    std::string const password = "open sesame";
-   REQUIRE(outcome([&](mrti_buffer* failure) { return mrti_embedded_new(lend(password), 0.01, &id, failure); }) == "");
+   REQUIRE(outcome([&](mrti_buffer* failure) { return mrti_embedded_new(lend(password), 0.01, &id, failure); })
+           == "");
    int64_t number = 0;
    REQUIRE(outcome([&](mrti_buffer* failure) { return mrti_ambassador_new_embedded(id, &number, failure); }) == "");
    Receiver receiver;
@@ -250,7 +251,9 @@ TEST_CASE("which FOM modules named by URL an RTI reads, and for how long")
 
    double limit = 0;
    auto timeout = [&] {
-      return outcome([&](mrti_buffer* failure) { return mrti_embedded_fom_url_timeout(embedded.id, &limit, failure); });
+      return outcome([&](mrti_buffer* failure) {
+         return mrti_embedded_fom_url_timeout(embedded.id, &limit, failure);
+      });
    };
    CHECK(timeout() == "");
    CHECK(limit > 0);

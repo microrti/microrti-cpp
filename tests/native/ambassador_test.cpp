@@ -213,13 +213,13 @@ TEST_CASE("a Connect that fails releases its context before it returns")
    SUBCASE("for a message that is none")
    {
       Buffer failure;
-      CHECK(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, lend(garbage), nothing,
-                         nullptr, failure)
+      CHECK(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, lend(garbage),
+                         nothing, nullptr, failure)
             == MRTI_FAILED);
       CHECK(failure.text().find("RTIinternalError\nmalformed RTI configuration") == 0);
       CHECK(receiver.released() == ++released);
-      CHECK(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing, lend(garbage),
-                         nullptr, failure)
+      CHECK(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing,
+                         lend(garbage), nullptr, failure)
             == MRTI_FAILED);
       CHECK(failure.text().find("RTIinternalError\nmalformed credentials") == 0);
       CHECK(receiver.released() == ++released);
@@ -282,7 +282,8 @@ TEST_CASE("a connection without a release function")
    Receiver receiver;
    Ambassador rti(newMock());
    Buffer failure;
-   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, nullptr, &receiver, nothing, nothing, nullptr, failure)
+   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, nullptr, &receiver, nothing, nothing, nullptr,
+                        failure)
            == MRTI_OK);
    rti.push(federationSaved);
    CHECK(rti.evoke(0) == "");
@@ -329,10 +330,12 @@ TEST_CASE("Join sends what it is given and refuses what is no text or no message
          == std::vector<std::string>{field(18, field(1, "n") + field(2, "t") + field(3, "f") + field(4, url))});
 
    CHECK(join(nothing, nothing, lend("f"), nothing) == "RTIinternalError\nthe federate type is missing");
-   CHECK(join(nothing, lend("t"), nothing, nothing) == "RTIinternalError\nthe federation execution name is missing");
+   CHECK(join(nothing, lend("t"), nothing, nothing)
+         == "RTIinternalError\nthe federation execution name is missing");
    CHECK(join(lend("\xff"), lend("t"), lend("f"), nothing).find("RTIinternalError\nthe federate name is not UTF-8")
          == 0);
-   CHECK(join(nothing, lend("t"), lend("f"), lend("\xff")).find("RTIinternalError\nmalformed set of FOM modules") == 0);
+   CHECK(join(nothing, lend("t"), lend("f"), lend("\xff")).find("RTIinternalError\nmalformed set of FOM modules")
+         == 0);
    CHECK(join(nothing, lend("t"), lend("f"), lend(field(1, "")))
          == "RTIinternalError\nFOM module without a known alternative");
    CHECK(rti.requests().empty());
@@ -531,7 +534,8 @@ TEST_CASE("an empty failure is a failure, and text that is no UTF-8 is repaired"
       first = false;
    };
    bool first = true;
-   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, deliver, nullptr, &first, nothing, nothing, nullptr, failure) == MRTI_OK);
+   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, deliver, nullptr, &first, nothing, nothing, nullptr, failure)
+           == MRTI_OK);
    rti.push(federationSaved);
    rti.push(federationSaved);
    CHECK(rti.evokeMultiple(0, 60) == "");

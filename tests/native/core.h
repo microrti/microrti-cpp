@@ -205,17 +205,18 @@ namespace core
    // A FomModule with one interaction class, HLAinteractionRoot.Hail.
    inline std::string fomModule()
    {
-      return field(1, field(1, "Native.xml")
-                         + field(2, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                                    "<objectModel xmlns=\"http://standards.ieee.org/IEEE1516-2025\">\n"
-                                    "  <modelIdentification><name>Native</name><type>FOM</type><version>1.0</version>\n"
-                                    "    <description>Of the tests of the core</description></modelIdentification>\n"
-                                    "  <interactions><interactionClass><name>HLAinteractionRoot</name>\n"
-                                    "    <interactionClass><name>Hail</name><sharing>PublishSubscribe</sharing>\n"
-                                    "      <transportation>HLAreliable</transportation><order>Receive</order>\n"
-                                    "    </interactionClass>\n"
-                                    "  </interactionClass></interactions>\n"
-                                    "</objectModel>\n"));
+      std::string const module =
+         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+         "<objectModel xmlns=\"http://standards.ieee.org/IEEE1516-2025\">\n"
+         "  <modelIdentification><name>Native</name><type>FOM</type><version>1.0</version>\n"
+         "    <description>Of the tests of the core</description></modelIdentification>\n"
+         "  <interactions><interactionClass><name>HLAinteractionRoot</name>\n"
+         "    <interactionClass><name>Hail</name><sharing>PublishSubscribe</sharing>\n"
+         "      <transportation>HLAreliable</transportation><order>Receive</order>\n"
+         "    </interactionClass>\n"
+         "  </interactionClass></interactions>\n"
+         "</objectModel>\n";
+      return field(1, field(1, "Native.xml") + field(2, module));
    }
 
    // ---- Waiting ----
@@ -425,7 +426,8 @@ namespace core
       {
          return outcome([&](mrti_buffer* failure) {
             Buffer result;
-            int32_t const status = mrti_join(id, lend(name), lend("tester"), lend(federation), nothing, result, failure);
+            int32_t const status =
+               mrti_join(id, lend(name), lend("tester"), lend(federation), nothing, result, failure);
             answer = result.text();
             return status;
          });

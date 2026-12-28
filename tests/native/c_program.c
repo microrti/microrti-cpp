@@ -96,7 +96,8 @@ int microrti_c_program(const char** problem)
       *problem = "mrti_connect";
    } else if (mrti_mock_push_callback(ambassador, callback, &failure) != MRTI_OK) {
       *problem = "mrti_mock_push_callback";
-   } else if (mrti_evoke_callback(ambassador, 0.0, &more, &failure) != MRTI_OK || more != 0 || counts.delivered != 1) {
+   } else if (mrti_evoke_callback(ambassador, 0.0, &more, &failure) != MRTI_OK || more != 0
+              || counts.delivered != 1) {
       *problem = "mrti_evoke_callback";
    } else if (mrti_disconnect(ambassador, &failure) != MRTI_OK || counts.released != 1) {
       *problem = "mrti_disconnect";
