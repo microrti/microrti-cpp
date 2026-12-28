@@ -844,10 +844,11 @@ TEST_CASE("a callback ends another connection of the same federate ambassador wh
    enum How
    {
       DISCONNECTS,
+      CLOSES,
       DESTROYS,
       DISABLES
    };
-   for (How const how : {DISCONNECTS, DESTROYS, DISABLES}) {
+   for (How const how : {DISCONNECTS, CLOSES, DESTROYS, DISABLES}) {
       CAPTURE(static_cast<int>(how));
       Acting federate;
       Event done;
@@ -866,6 +867,8 @@ TEST_CASE("a callback ends another connection of the same federate ambassador wh
          CHECK(second == 0);
          if (how == DISCONNECTS) {
             other.rti().disconnect();
+         } else if (how == CLOSES) {
+            other.close();
          } else if (how == DESTROYS) {
             other.release();
          } else {
@@ -883,25 +886,90 @@ TEST_CASE("a callback ends another connection of the same federate ambassador wh
    }
 }
 
+TEST_CASE("a callback connects another ambassador again, whose Connection Lost is waiting to enter")
+{
+   // The Connect ends the lost connection first, after its callback: the library must let that one through.
+   Acting federate;
+   Event done;
+   std::atomic<int> lost{0};
+   std::string raised;
+   Mock first;
+   Mock other;
+   federate.lost = [&](std::wstring const&) { ++lost; };
+   federate.act = [&](std::wstring const&) {
+      other.loseConnection("gone");
+      // As above: time to come to the gate.
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      CHECK(lost == 0);
+      raised = raisedBy([&] { other.connect(federate, HLA_IMMEDIATE); });
+      CHECK(lost == 1);
+      done.announce();
+   };
+   first.connect(federate, HLA_IMMEDIATE);
+   other.connect(federate, HLA_IMMEDIATE);
+   synchronized(first, "label");
+   REQUIRE(done.wait());
+   // The scripted link is lost for good. That an ambassador reaches another RTI is a test of the network.
+   CHECK(raised == "ConnectionFailed");
+}
+
 TEST_CASE("a callback evokes the callbacks of another connection of the same federate ambassador")
+{
+   for (bool const multiple : {false, true}) {
+      CAPTURE(multiple);
+      Acting federate;
+      Mock first;
+      Mock second;
+      std::vector<std::wstring> labels;
+      federate.act = [&](std::wstring const& label) {
+         labels.push_back(label);
+         if (label == L"outer") {
+            if (multiple) {
+               second.rti().evokeMultipleCallbacks(0, 1);
+            } else {
+               second.rti().evokeCallback(0);
+            }
+            labels.push_back(L"outer again");
+         }
+      };
+      first.connect(federate);
+      second.connect(federate);
+      synchronized(first, "outer");
+      synchronized(second, "inner");
+      first.rti().evokeCallback(0);
+      CHECK(labels == std::vector<std::wstring>{L"outer", L"inner", L"outer again"});
+   }
+}
+
+TEST_CASE("a callback has the federate ambassador for itself again after a service that let others in")
 {
    Acting federate;
    Mock first;
    Mock second;
-   std::vector<std::wstring> labels;
+   Mock third;
+   std::atomic<bool> alone{false};
+   std::atomic<bool> disturbed{false};
+   Event entered;
    federate.act = [&](std::wstring const& label) {
-      labels.push_back(label);
-      if (label == L"outer") {
+      if (label == L"third") {
+         disturbed = alone.load();
+         entered.announce();
+      } else if (label == L"outer") {
          second.rti().evokeCallback(0);
-         labels.push_back(L"outer again");
+         alone = true;
+         synchronized(third, "third");
+         // Long enough for a thread that does not wait; one that waits is let in below.
+         CHECK_FALSE(entered.wait(std::chrono::milliseconds(100)));
+         alone = false;
       }
    };
    first.connect(federate);
    second.connect(federate);
+   third.connect(federate, HLA_IMMEDIATE);
    synchronized(first, "outer");
-   synchronized(second, "inner");
    first.rti().evokeCallback(0);
-   CHECK(labels == std::vector<std::wstring>{L"outer", L"inner", L"outer again"});
+   CHECK(entered.wait());
+   CHECK_FALSE(disturbed);
 }
 
 TEST_CASE("the end of an ambassador frees a thread that waits for the RTI")
