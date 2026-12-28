@@ -174,7 +174,7 @@ TEST_CASE("malformed messages are refused")
    // A varint of eleven octets.
    CHECK_THROWS_AS(skipAll(std::string("\x08") + std::string(10, '\xFF') + '\x01'), WireError);
    // Groups, wire types 6 and 7.
-   for (char const type : {3, 4, 6, 7}) {
+   for (int const type : {3, 4, 6, 7}) {
       CHECK_THROWS_AS(skipAll(std::string(1, static_cast<char>(8 | type))), WireError);
    }
    // The field numbers 0 and 2^29.

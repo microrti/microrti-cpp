@@ -48,6 +48,10 @@ function(microrti_add_part_test name)
    microrti_part_of(${name} RTI)
    # What such a test needs of the two other libraries, it holds.
    target_compile_definitions(${name} PRIVATE STATIC_FEDTIME STATIC_AUTHORIZER)
+   if (WIN32)
+      # A dllexport class is compiled whole wherever it is seen, the parts a test does not have included.
+      target_compile_definitions(${name} PRIVATE STATIC_RTI)
+   endif ()
    target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/tests")
    target_include_directories(${name} SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/tests/third_party")
    foreach (part IN LISTS ARG_PARTS)

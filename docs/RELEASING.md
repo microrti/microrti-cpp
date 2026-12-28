@@ -33,6 +33,11 @@ To give the libraries the names of another build, for a federate that is already
 are `MICRORTI_COMPILER_MARKER` (`-DMICRORTI_COMPILER_MARKER=gcc7`) and, for a whole name, `MICRORTI_RTI_NAME`,
 `MICRORTI_FEDTIME_NAME` and `MICRORTI_AUTHORIZER_NAME`.
 
+On macOS a program also remembers in which library it found each symbol. The RTI library re-exports there the two
+functions of the other libraries, for the programs that found them in the RTI library of another RTI. A program that
+calls `LogicalTimeFactoryFactory` or `AuthorizerFactoryFactory` itself should name `fedtime` and `authorizer` before
+`rti` when it is linked: it then starts with every RTI.
+
 ## Each version
 
 A version is built on crates of MicroRTI that are on crates.io: those `native/Cargo.toml` names must be published

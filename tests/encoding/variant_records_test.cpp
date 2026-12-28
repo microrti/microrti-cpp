@@ -389,7 +389,8 @@ TEST_CASE_TEMPLATE("a variant of the caller is read and written, and not deleted
       encoding = hex(element.encode());
       element.setVariant(octet(1), int32(3));
       CHECK(lent->get() == 3);
-      element.decode(data(encoding));
+      // Qualified: the C++ library has a std::data for a string that is not const.
+      element.decode(encoding_tests::data(encoding));
       CHECK(lent->get() == 2);
 
       Record const copy(element);

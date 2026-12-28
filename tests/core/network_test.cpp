@@ -68,7 +68,8 @@ namespace
       for (std::size_t i = 0; i < big.size(); ++i) {
          big[i] = static_cast<char>(static_cast<unsigned char>(i * 7));
       }
-      owner.rti->sendInteraction(fleet.hail, ParameterHandleValueMap{{fleet.said, data(big)}},
+      // Qualified: the C++ library has a std::data for a string that is not const.
+      owner.rti->sendInteraction(fleet.hail, ParameterHandleValueMap{{fleet.said, tests::data(big)}},
                                  VariableLengthData());
       CHECK(text(watcher.await("receiveInteraction").parameters.at(fleet.said)) == big);
 

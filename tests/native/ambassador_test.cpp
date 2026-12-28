@@ -462,7 +462,7 @@ TEST_CASE("Evoke delivers on the calling thread, one callback or several, and te
    Receiver receiver;
    Ambassador rti(newMock());
    REQUIRE(rti.connect(MRTI_EVOKED, receiver) == "");
-   for (std::string const& label : {"a", "b", "c", "d"}) {
+   for (std::string const label : {"a", "b", "c", "d"}) {
       rti.push(announceSynchronizationPoint, field(1, label));
    }
    CHECK(receiver.count() == 0);
@@ -654,7 +654,7 @@ TEST_CASE("within a callback six services are refused and the others work, in bo
 TEST_CASE("a connection that is lost is told once, and keeps its context until the ambassador is done with it")
 {
    for (int32_t const model : {MRTI_EVOKED, MRTI_IMMEDIATE}) {
-      for (std::string const& ending : {"disconnect", "close", "free"}) {
+      for (std::string const ending : {"disconnect", "close", "free"}) {
          CAPTURE(model);
          CAPTURE(ending);
          Receiver receiver;
