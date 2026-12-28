@@ -186,3 +186,45 @@ TEST_CASE("the server vanishes, and each Connection Lost ends the connection of 
       }
    }
 }
+
+TEST_CASE("a circle through a thread that ends the same connection, and delivers no callback")
+{
+   // `outside` and the callback of `first` both close the connection of `second`, whose callback closes the one
+   // of `first`: the callback of `first` waits for its turn behind `outside`.
+   Meeting secondBegun(2);
+   Meeting firstBegun(2);
+   Meeting done(3);
+   Member first;
+   Member second;
+   first.rti = makeAmbassador();
+   second.rti = makeAmbassador();
+   first.act = [&] {
+      firstBegun.pass();
+      microrti::closeConnection(*second.rti);
+      done.pass();
+   };
+   second.act = [&] {
+      secondBegun.pass();
+      firstBegun.arrive();
+      // Long enough for the callback of `first` to begin to wait.
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      microrti::closeConnection(*first.rti);
+      done.pass();
+   };
+   first.rti->connect(first, HLA_IMMEDIATE, embedded());
+   second.rti->connect(second, HLA_IMMEDIATE, embedded());
+   second.rti->listFederationExecutions();
+   secondBegun.arrive();
+   std::thread outside([&] {
+      microrti::closeConnection(*second.rti);
+      done.pass();
+   });
+   while (microrti::isConnected(*second.rti)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+   }
+   first.rti->listFederationExecutions();
+   done.wait();
+   outside.join();
+   first.rti.reset();
+   second.rti.reset();
+}
