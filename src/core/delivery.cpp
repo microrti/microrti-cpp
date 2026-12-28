@@ -1,0 +1,156 @@
+// Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+#include "core/delivery.h"
+
+#include <exception>
+
+#include <RTI/Exception.h>
+#include <RTI/libfedtime/LogicalTimeFactoryFactory.h>
+
+#include "core/failure.h"
+#include "core/federate_gate.h"
+#include "foundation/text.h"
+
+namespace microrti
+{
+   namespace internal
+   {
+      using namespace rti1516_2025;
+
+      namespace
+      {
+         // One connection. The core delivers one callback of a connection at a time.
+         struct Delivery
+         {
+            std::int64_t const ambassador;
+            FederateAmbassador& federate;
+            std::shared_ptr<FederateGate> const gate;
+            CallbackTimes times;
+
+            Delivery(std::int64_t id, FederateAmbassador& receiver)
+               : ambassador(id), federate(receiver), gate(FederateGate::of(&receiver))
+            {
+            }
+         };
+
+         // The callbacks the thread is delivering, the innermost first: within a callback of one ambassador the
+         // federate may evoke those of another.
+         struct InProgress
+         {
+            Delivery const& delivery;
+            InProgress const* const outer;
+            static thread_local InProgress const* innermost;
+
+            explicit InProgress(Delivery const& started) : delivery(started), outer(innermost)
+            {
+               innermost = this;
+            }
+            ~InProgress()
+            {
+               innermost = outer;
+            }
+            InProgress(InProgress const&) = delete;
+            InProgress& operator=(InProgress const&) = delete;
+         };
+         thread_local InProgress const* InProgress::innermost = nullptr;
+
+         void deliver(Delivery& delivery, Octets request, Octets timeName)
+         {
+            Reader reader(request);
+            int const alternative = reader.next();
+            if (alternative == 0) {
+               throw WireError("a callback request without a callback");
+            }
+            delivery.times.use(timeName);
+            InProgress const inProgress(delivery);
+            GatePass const pass(*delivery.gate);
+            dispatch(delivery.federate, delivery.times, alternative, reader.message());
+         }
+
+         void report(mrti_buffer* failure, std::string const& text) noexcept
+         {
+            mrti_buffer_set(failure, lend(text));
+         }
+      }
+
+      void CallbackTimes::use(Octets implementationName)
+      {
+         std::string name;
+         if (implementationName.data != nullptr) {
+            name.assign(reinterpret_cast<char const*>(implementationName.data), implementationName.size);
+            if (name.empty()) {
+               // No RTI should send it (12.13.3.3 b); it can only be the default of 4.5.1 d.
+               name = "HLAfloat64Time";
+            }
+         }
+         if (name != _name) {
+            _factory.reset();
+            _name = name;
+         }
+      }
+
+      std::unique_ptr<LogicalTime> CallbackTimes::decode(Octets octets)
+      {
+         if (!_factory && !_name.empty()) {
+            _factory = LogicalTimeFactoryFactory::makeLogicalTimeFactory(fromUtf8(_name));
+         }
+         if (!_factory) {
+            throw WireError(_name.empty() ? "a logical time without a joined federation execution"
+                                          : "no logical time factory for " + _name);
+         }
+         try {
+            std::unique_ptr<LogicalTime> time = _factory->decodeLogicalTime(octets.data, octets.size);
+            if (time) {
+               return time;
+            }
+         } catch (Exception const& error) {
+            throw WireError("a logical time that " + _name + " cannot decode: " + toUtf8(error.what()));
+         }
+         throw WireError("the logical time factory of " + _name + " decoded nothing");
+      }
+
+      std::wstring timeNameOfCallback(std::int64_t ambassador)
+      {
+         for (InProgress const* callback = InProgress::innermost; callback != nullptr; callback = callback->outer) {
+            if (callback->delivery.ambassador == ambassador) {
+               return fromUtf8(callback->delivery.times.implementationName());
+            }
+         }
+         return std::wstring();
+      }
+
+      void* newDelivery(std::int64_t ambassador, FederateAmbassador& federate)
+      {
+         return new Delivery(ambassador, federate);
+      }
+
+      // Whatever the federate throws stops here: the RTI is told, and the next callbacks are delivered (12.12.4).
+      void microrti_deliver_callback(void* context, mrti_bytes request, mrti_bytes timeName, mrti_buffer* failure)
+      {
+         try {
+            try {
+               deliver(*static_cast<Delivery*>(context), Octets(request.data, request.length),
+                       Octets(timeName.data, timeName.length));
+            } catch (Exception const& error) {
+               std::wstring const name = error.name();
+               std::wstring const text = error.what();
+               // FederateInternalError is the name the RTI is told anyway.
+               report(failure, toUtf8(name == L"FederateInternalError" ? text : name + L": " + text));
+            } catch (std::exception const& error) {
+               report(failure, error.what());
+            } catch (...) {
+               report(failure, "the federate ambassador threw something that is no exception class");
+            }
+         } catch (...) {
+            // Making the text failed as well.
+            static std::uint8_t const text[] = "the federate ambassador threw an exception";
+            mrti_buffer_set(failure, mrti_bytes{text, sizeof text - 1});
+         }
+      }
+
+      void microrti_release_delivery(void* context)
+      {
+         delete static_cast<Delivery*>(context);
+      }
+   }
+}

@@ -4,3 +4,4 @@ target_sources(microrti_test_main INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/main.cp
 
 add_subdirectory(foundation)
 add_subdirectory(time)
+add_subdirectory(core)
