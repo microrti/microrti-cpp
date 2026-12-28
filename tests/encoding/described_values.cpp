@@ -375,8 +375,8 @@ namespace encoding_tests
       bool const leavesOut = _leavesOut;
       std::vector<Element> elements;
       for (std::size_t i = 0; i < size; ++i) {
-         // What the one that says all left out inside, the others would not say, and nobody could see it.
-         _leavesOut = leavesOut && size == 1 && says == ALL;
+         // What the one that says all left out inside, the others would only say in part, and nobody could see it.
+         _leavesOut = leavesOut && size == 1 && says == ALL && ofPrototype != WHAT_IT_HOLDS;
          bool const saysAll = i == all || (says == ALL && !leavesOut);
          Says const each = saysAll ? ALL : says == NOTHING ? NOTHING : WHAT_IT_HOLDS;
          elements.push_back(made(part, value.parts[i], each));
