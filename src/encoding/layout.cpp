@@ -93,9 +93,9 @@ namespace microrti
          return LayoutPtr(new Layout(EXTENDABLE, boundary, Parts(), std::move(alternatives)));
       }
 
-      LayoutPtr Layout::contradiction(std::size_t index, unsigned int boundary)
+      LayoutPtr Layout::contradiction(std::size_t index)
       {
-         return LayoutPtr(new Layout(CONTRADICTION, boundary, Parts(), Alternatives(), index));
+         return LayoutPtr(new Layout(CONTRADICTION, 1, Parts(), Alternatives(), index));
       }
 
       LayoutPtr Layout::part(std::size_t index) const
@@ -131,7 +131,7 @@ namespace microrti
          if (this == &other) {
             return true;
          }
-         if (_kind == CONTRADICTION || !resembles(other)) {
+         if (!resembles(other)) {
             return false;
          }
          for (std::size_t i = 0; i < _parts.size(); ++i) {

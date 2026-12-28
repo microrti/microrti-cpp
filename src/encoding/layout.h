@@ -47,7 +47,7 @@ namespace microrti
          static LayoutPtr extendable(unsigned int boundary, Alternatives alternatives);
 
          // Of the elements of an array when the one at `index` is not of the datatype of the others.
-         static LayoutPtr contradiction(std::size_t index, unsigned int boundary);
+         static LayoutPtr contradiction(std::size_t index);
 
          unsigned int boundary() const
          {

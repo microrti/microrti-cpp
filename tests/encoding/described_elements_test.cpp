@@ -77,6 +77,36 @@ namespace
       return made;
    }
 
+   // A record of the federate that says its octet boundary itself, and takes any reading for one of its datatype.
+   class Eight : public Reading
+   {
+   public:
+      using Reading::isSameTypeAs;
+      Element clone() const override { return Element(new Eight(*this)); }
+      bool isSameTypeAs(DataElement const& other) const override
+      {
+         return dynamic_cast<Reading const*>(&other) != nullptr;
+      }
+      unsigned int getOctetBoundary() const override { return 8; }
+   };
+
+   // One that encodes another element on the way.
+   class Noting : public Reading
+   {
+   public:
+      explicit Noting(Reading const& other) : _other(other) {}
+      Element clone() const override { return Element(new Noting(*this)); }
+      void encodeInto(Octets& buffer) const override
+      {
+         note = hex(_other.encode());
+         Reading::encodeInto(buffer);
+      }
+      mutable std::string note;
+
+   private:
+      Reading _other;
+   };
+
    std::string const PADDING_7 = " 00 00 00 00 00 00 00 ";
 
    // Framed: the text "ab", then the number 1.5.
@@ -344,6 +374,93 @@ TEST_CASE("an array that was emptied keeps what its elements said")
                 "07" + PADDING_7 + "00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 02 00 61 00 62 09");
 }
 
+TEST_CASE("an array has what the elements of the caller were given, and so has its copy")
+{
+   // The class HLAvariantRecord compares the variants.
+   HLAvariantRecord lentChoice{octet(0)}, sameChoice{octet(0)};
+   HLAvariableArray choices(lentChoice);
+   choices.addElementPointer(&lentChoice);
+   CHECK(!choices.hasPrototypeSameTypeAs(sameChoice.addVariant(octet(1), int32(5))));
+   lentChoice.addVariant(octet(1), int32(6));
+   CHECK(choices.hasPrototypeSameTypeAs(sameChoice));
+   CHECK(choices.isSameTypeAs(HLAvariableArray(sameChoice)));
+
+   // In the copy, the element is one like the others: what it says stays when it goes.
+   Reading lent;
+   Readings array;
+   HLAfixedArrayT<Reading> fixed(1);
+   array.addElementPointer(&lent);
+   fixed.setElementPointer(0, &lent);
+   lent.addVariant(int32(TEXT), HLAunicodeString(L"a")).addVariant(int32(NUMBER), float64(1));
+   Readings copy(array);
+   copy.set(0, textAlone(L"ab"));
+   checkEncodes(framed(copy),
+                "07" + PADDING_7 + "00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 02 00 61 00 62 09");
+
+   // The prototype of an array of arrays takes it from the copy.
+   Choice several;
+   several.addVariant(octet(1), array).addVariant(octet(2), fixed);
+   HLAvariableArrayT<Choice> nested;
+   nested.addElement(several);
+   Readings numbers;
+   numbers.addElement(number(1)).addElement(number(2));
+   HLAfixedArrayT<Reading> one(1);
+   one.set(0, number(3));
+   Choice first, second;
+   first.addVariant(octet(2), one).addVariant(octet(1), numbers);
+   second.addVariant(octet(1), numbers).addVariant(octet(2), one);
+   std::string const received = hex(variableArray(several, second, first, second).encode());
+   nested.decode(data(received));
+   checkEncodes(nested, received);
+}
+
+TEST_CASE("what was known of an element that was replaced is known by the array too")
+{
+   std::string const none = "00 00 00 00";
+   HLAfixedRecord replaced = record(octet(1), number(1));
+   replaced.set(1, textAlone(L"ab"));
+   HLAvariableArray array(record(octet(0), textAlone(L"")));
+   array.addElement(replaced);
+   array.decode(data(none));
+   CHECK(array.getOctetBoundary() == 8);
+
+   // Known of the prototype, which then takes a variant of an element.
+   Reading third;
+   third.addVariant(int32(4), int32(5));
+   HLAvariableArray other(replaced);
+   other.addElement(record(octet(1), third));
+   other.decode(data(none));
+   CHECK(other.getOctetBoundary() == 8);
+}
+
+// ---- Elements of the federate
+
+TEST_CASE("an element of the federate that says its octet boundary is taken at its word")
+{
+   Choice partial, whole;
+   partial.addVariant(octet(1), octet(5));
+   whole.addVariant(octet(2), float64(0)).addVariant(octet(1), octet(5));
+   Reading partly, fully;
+   partly.addVariant(int32(NUMBER), record(float64(1), octet(2), partial));
+   fully.addVariant(int32(NUMBER), record(float64(1), octet(2), whole));
+   std::string const expected = hex(variableArray(fully, fully, fully).encode());
+   HLAvariableArray array(static_cast<DataElement const&>(Eight()));
+   array.addElement(partly).addElement(fully);
+   checkEncodes(array, expected);
+   array.decode(data(expected));
+   checkEncodes(array, expected);
+}
+
+TEST_CASE("an element of the federate encodes another by what that one says")
+{
+   Noting noting(textAlone(L"a"));
+   noting.addVariant(int32(NUMBER), float64(1)).addVariant(int32(TEXT), HLAunicodeString(L"b"));
+   HLAvariableArray array(noting);
+   array.addElementPointer(&noting);
+   checkEncodes(array, hex(variableArray(text(L""), text(L"b")).encode()));
+   CHECK(noting.note == "00 00 00 01 00 00 00 01 00 61");
+}
+
 // ---- One element after another in the same place
 
 TEST_CASE("an element that replaces another in a record is placed by what both say")
@@ -386,6 +503,78 @@ TEST_CASE("an element that replaces another in a record is placed by what both s
               L"does not have the datatype of the variant"));
 }
 
+TEST_CASE("an element of the caller may be described after it replaced another")
+{
+   std::string const expected = "07" + PADDING_7 + "00 00 00 01 00 00 00 00 00 00 00 02 00 61 00 62 09";
+   Reading first = textAlone(L"ab"), second = textAlone(L"ab");
+   HLAfixedRecord fields = framed(textAlone(L""));
+   fields.setElementPointer(1, &first);
+   first.addVariant(int32(NUMBER), float64(1)).setDiscriminant(int32(TEXT));
+   checkEncodes(fields, expected);
+   fields.setElementPointer(1, &second);
+   checkEncodes(fields, expected);
+}
+
+TEST_CASE("elements that contradicted each other are forgotten when another replaces them")
+{
+   Reading lent;
+   Readings contradictory, good;
+   contradictory.addElement(number(1)).addElementPointer(&lent);
+   lent.addVariant(int32(NUMBER), int32(5));
+   good.addElement(text(L"ab")).addElement(number(1.5));
+   Choice contradictoryChoice, goodChoice;
+   contradictoryChoice.addVariantPointer(octet(1), &contradictory);
+   goodChoice.addVariant(octet(1), good);
+
+   HLAfixedRecord fields = framed(Readings()), choices = framed(Choice());
+   fields.setElementPointer(1, &contradictory);
+   choices.setElementPointer(1, &contradictoryChoice);
+   CHECK(ofAnotherDatatype(notEncoded(fields), 1));
+   CHECK(ofAnotherDatatype(notEncoded(choices), 1));
+   HLAfixedRecord copy(fields), copiedChoices(choices);
+   copy.set(1, good);
+   checkEncodes(copy, TEXT_AND_NUMBER);
+   fields.setElementPointer(1, &good);
+   checkEncodes(fields, TEXT_AND_NUMBER);
+   std::string const chosen = hex(framed(goodChoice).encode());
+   copiedChoices.set(1, goodChoice);
+   checkEncodes(copiedChoices, chosen);
+   choices.setElementPointer(1, &goodChoice);
+   checkEncodes(choices, chosen);
+}
+
+TEST_CASE("an element of another class with the same octet boundary is refused")
+{
+   HLAfixedRecord fields = record(int32(1));
+   Choice choice;
+   choice.addVariant(octet(1), int32(1));
+   HLAfloat32BE other(1);
+   CHECK(says(refusal([&] { fields.set(0, other); }), L"does not have the datatype of the field at index 0"));
+   CHECK(says(refusal([&] { fields.setElementPointer(0, &other); }), L"does not have the datatype of the field"));
+   CHECK(says(refusal([&] { choice.setVariant(octet(1), other); }), L"does not have the datatype of the variant"));
+   checkEncodes(fields, "00 00 00 01");
+}
+
+TEST_CASE("an element that replaces itself stays as it is")
+{
+   // One that cannot be encoded yet.
+   Choice lent;
+   HLAfixedRecord fields = record(Choice(), octet(1));
+   HLAvariableArrayT<Choice> array;
+   array.addElement(lent);
+   fields.setElementPointer(0, &lent);
+   array.addElementPointer(&lent);
+   fields.set(0, lent);
+   array.set(1, lent);
+   CHECK(&fields.get(0) == &lent);
+   DataElement const& field = fields.get(1);
+   DataElement const& element = array.get(0);
+   fields.set(1, field);
+   array.set(0, array.get(0));
+   CHECK(&fields.get(1) == &field);
+   CHECK(&array.get(0) == &element);
+}
+
 TEST_CASE("an element that replaces another is not given a value it does not have")
 {
    // It holds a discriminant whose variant only the one before it had.
@@ -419,6 +608,25 @@ TEST_CASE("a value goes into an element of the caller that describes more, or le
    array.set(0, record(int16(7), text(L"ab"), octet(8)));
    HLAfixedRecord const whole = record(int16(7), text(L"ab"), octet(8));
    checkEncodes(array, hex(variableArray(whole, whole).encode()));
+
+   // Only the value says where its empty array is.
+   Readings empty;
+   empty.addElement(text(L"")).decode(data("00 00 00 00"));
+   HLAfixedRecord unknown = framed(Readings());
+   HLAfixedRecord holder;
+   holder.appendElementPointer(&unknown);
+   holder.set(0, record(octet(5), empty, octet(6)));
+   CHECK(as<HLAoctet>(unknown.get(0)).get() == static_cast<Octet>(5));
+   CHECK(as<HLAoctet>(unknown.get(2)).get() == static_cast<Octet>(6));
+
+   // The element of the caller became another one, of which the array does not know yet.
+   Reading changed;
+   Readings readings;
+   readings.addElementPointer(&changed);
+   changed.addVariant(int32(NUMBER), int32(5));
+   CHECK(says(refusal([&] { readings.set(0, number(1.5)); }), L"does not have the datatype of the element of the "
+                                                             L"caller"));
+   CHECK(hex(changed.encode()) == "00 00 00 02 00 00 00 05");
 }
 
 // ---- Nobody does
@@ -490,6 +698,19 @@ TEST_CASE("elements that describe different datatypes are refused")
    HLAfixedArray fixed(record(float64(0), text(L"")), 2);
    CHECK(ofAnotherDatatype(refusal([&] { fixed.set(1, record(float64(0), other)); }), 1));
 
+   // Records that have not as many fields, or parts that are not of one kind.
+   HLAfixedRecord const shorter = record(octet(0), Reading()), longer = record(octet(0), Reading(), Reading());
+   Reading const single;
+   Readings const several;
+   DataElement const* const pairs[][2] = {{&shorter, &longer}, {&longer, &shorter}, {&single, &several}};
+   for (DataElement const* const(&pair)[2] : pairs) {
+      Choice one, another;
+      one.addVariant(octet(1), *pair[0]);
+      another.addVariant(octet(1), *pair[1]);
+      HLAvariableArray choices(one);
+      CHECK(ofAnotherDatatype(refusal([&] { choices.addElement(another); }), 0));
+   }
+
    // An element of the caller that became another one after it was added: refused until it is replaced.
    Reading lent = textAlone(L"ab");
    array.addElementPointer(&lent);
@@ -505,6 +726,13 @@ TEST_CASE("elements that describe different datatypes are refused")
    Reading good = textAlone(L"cd");
    array.setElementPointer(1, &good);
    checkEncodes(array, hex(variableArray(text(L""), text(L"ab"), text(L"cd")).encode()));
+
+   // Also the one element of an array of one, which has its place whatever the others say.
+   Reading only;
+   HLAfixedArray one(text(L""), 1);
+   one.setElementPointer(0, &only);
+   only.addVariant(int32(NUMBER), int32(5));
+   CHECK(ofAnotherDatatype(notEncoded(one), 0));
 
    // In an extendable record, which has its place whatever is in it, the one that holds the array is refused.
    Extendable first, second;

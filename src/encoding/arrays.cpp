@@ -180,7 +180,7 @@ namespace microrti
                   refuse(L"the element does not have the datatype of the elements of the array");
                }
                if (united(_prototype.layout(), slot.layout()) == nullptr) {
-                  Layout::contradiction(index, 1)->refusePlace(L"");
+                  Layout::contradiction(index)->refusePlace(L"");
                }
                learn(slot);
             }
@@ -189,12 +189,10 @@ namespace microrti
             {
                LayoutPtr all = _prototype.layout();
                for (std::size_t i = 0; i < _slots.size(); ++i) {
-                  LayoutPtr const next = _slots[i].layout();
-                  LayoutPtr const both = united(all, next);
-                  if (both == nullptr) {
-                     return Layout::contradiction(i, std::max(all->boundary(), next->boundary()));
+                  all = united(all, _slots[i].layout());
+                  if (all == nullptr) {
+                     return Layout::contradiction(i);
                   }
-                  all = both;
                }
                return all;
             }
