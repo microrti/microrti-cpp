@@ -168,6 +168,8 @@ jobs:
           library=$(find dist -name 'librti1516*' ! -name '*.lib' | sort | head -1)
           echo "$library"
           case "$PLATFORM" in
+            # The symbols have no version there.
+            linux-musl-*) objdump -p "$library" | grep -E 'NEEDED|SONAME' ;;
             linux-*)
               objdump -p "$library" | grep -E 'NEEDED|SONAME'
               objdump -T "$library" | grep -o -E '(GLIBC|GLIBCXX|CXXABI)_[0-9.]+' | sort -u -V \
