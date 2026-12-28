@@ -34,9 +34,11 @@ namespace microrti
          // Waits until no other thread is in the federate ambassador, first come first served.
          void enter();
          void leave();
+         // How many times a thread has come to enter, those that wait included. For the tests.
+         std::uint64_t arrivals() const;
 
       private:
-         std::mutex _mutex;
+         mutable std::mutex _mutex;
          std::condition_variable _changed;
          std::uint64_t _next = 0;
          std::uint64_t _served = 0;
