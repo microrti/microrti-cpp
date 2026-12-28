@@ -51,7 +51,8 @@ namespace microrti
          std::size_t units = 0;
          for (std::size_t i = 0; i < text.size(); ++i) {
             std::uint32_t const c = codeOf(text[i]);
-            if (sizeof(Char) == 2 && isHighSurrogate(c) && i + 1 < text.size() && isLowSurrogate(codeOf(text[i + 1]))) {
+            if (sizeof(Char) == 2 && isHighSurrogate(c) && i + 1 < text.size()
+                && isLowSurrogate(codeOf(text[i + 1]))) {
                ++i;
                units += 2;
             } else if (isHighSurrogate(c) || isLowSurrogate(c) || c > 0x10FFFF) {

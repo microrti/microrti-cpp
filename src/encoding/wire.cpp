@@ -69,7 +69,8 @@ namespace microrti
          buffer.insert(buffer.end(), octets, octets + size);
       }
 
-      std::uint64_t readBits(Octet const* data, std::size_t size, std::size_t index, unsigned int length, bool bigEndian)
+      std::uint64_t readBits(Octet const* data, std::size_t size, std::size_t index, unsigned int length,
+                             bool bigEndian)
       {
          need(size, index, length);
          std::uint64_t bits = 0;

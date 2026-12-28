@@ -56,7 +56,8 @@ namespace encoding_tests
       return made;
    }
 
-   template <class... Elements> HLAvariableArray variableArray(DataElement const& prototype, Elements const&... elements)
+   template <class... Elements>
+   HLAvariableArray variableArray(DataElement const& prototype, Elements const&... elements)
    {
       HLAvariableArray made(prototype);
       int const each[] = {0, (made.addElement(elements), 0)...};

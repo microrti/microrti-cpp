@@ -45,7 +45,8 @@ namespace microrti
 
       // The `size` low octets of `bits`, most significant first if `bigEndian`.
       void appendBits(Octets& buffer, std::uint64_t bits, unsigned int size, bool bigEndian);
-      std::uint64_t readBits(Octet const* data, std::size_t size, std::size_t index, unsigned int length, bool bigEndian);
+      std::uint64_t readBits(Octet const* data, std::size_t size, std::size_t index, unsigned int length,
+                             bool bigEndian);
 
       // An element count, an HLAinteger32BE (4.14.10.5). readCount refuses a negative count, and one above the
       // octets left: each element takes at least one.

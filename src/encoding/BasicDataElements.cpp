@@ -144,7 +144,7 @@ namespace microrti
             static std::size_t length(wchar_t const& value)
             {
                if (codeOf(value) > 0xFFFF) {
-                  refuse(L"HLAunicodeChar: a character outside the Basic Multilingual Plane takes two code units");
+                  refuse(L"HLAunicodeChar: a character above U+FFFF takes two code units");
                }
                return 2;
             }
@@ -172,7 +172,7 @@ namespace microrti
             {
                for (std::size_t i = 0; i < length; ++i) {
                   if (static_cast<unsigned char>(text[i]) > 0x7F) {
-                     refuse(L"HLAASCIIstring: the octet at index " + std::to_wstring(i) + L" is no ASCII character");
+                     refuse(L"HLAASCIIstring: the octet at index " + std::to_wstring(i) + L" is not ASCII");
                   }
                }
             }

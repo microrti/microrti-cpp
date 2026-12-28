@@ -255,6 +255,9 @@ namespace rti1516_2025
 
    // ---- HLAvariableArray
 
+   // C++ takes the copy constructor, not this one, for an argument that is itself an HLAvariableArray: an array
+   // of variable arrays is made from a `DataElement const&`. For the same reason the template of the header
+   // cannot make one: HLAvariableArrayT<HLAvariableArrayT<T>> is an array of T here.
    HLAvariableArray::HLAvariableArray(DataElement const& prototype)
       : _impl(new HLAvariableArrayImplementation(prototype))
    {

@@ -117,7 +117,8 @@ namespace rti1516_2025
       return _impl->variants.hasDiscriminantType(dataElement);
    }
 
-   HLAvariantRecord& HLAvariantRecord::addVariant(DataElement const& discriminant, DataElement const& valuePrototype)
+   HLAvariantRecord& HLAvariantRecord::addVariant(
+      DataElement const& discriminant, DataElement const& valuePrototype)
    {
       _impl->variants.add(discriminant, valuePrototype);
       return *this;

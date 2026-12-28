@@ -105,7 +105,9 @@ namespace encoding_tests
       CHECK_THROWS_AS(other->decodeFrom(encoding, encoding.size() + 1), EncoderException);
    }
 
-   Triplet::Triplet(int value, Fault fault, unsigned int boundary) : value(value), fault(fault), boundary(boundary) {}
+   Triplet::Triplet(int value, Fault fault, unsigned int boundary) : value(value), fault(fault), boundary(boundary)
+   {
+   }
 
    Element Triplet::clone() const
    {
