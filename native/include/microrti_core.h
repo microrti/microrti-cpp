@@ -31,12 +31,29 @@
  *   is over and no other callback will begin, but the context is still in use: the release function is
  *   called by the same thread once this callback has returned (with MRTI_EVOKED, before the evoke function
  *   returns).
- * - A mrti_connect in progress on another thread is neither interrupted nor waited for. If the ambassador
- *   is freed meanwhile, it fails, whatever the RTI answered, and releases its context as it does then. Do
- *   not call mrti_disconnect or mrti_close at that moment: the new connection might get no callbacks.
+ * - A mrti_connect in progress on another thread is not interrupted. mrti_disconnect and mrti_close wait for
+ *   it. mrti_ambassador_free does not: the Connect then fails, whatever the RTI answered, and releases its
+ *   context as it does then.
  *
  * Another thread inside a function of an ambassador that is closed or freed is not in danger: a service
  * fails with NotConnected, an evoke function returns.
+ *
+ * Callbacks that wait for each other
+ *
+ * A callback in progress may end the connection of another ambassador, and waits there for the callback in
+ * progress. When that one is itself waiting for the first, directly or through others, all would wait for
+ * ever. The call that would close such a circle does not wait, whatever the number of callbacks in it; every
+ * other call of the circle waits as described above, and returns once the callback it waits for has.
+ *
+ * - mrti_disconnect (when the RTI accepts it), mrti_close and mrti_ambassador_free then return with the
+ *   connection over and no other callback to come, but the callback in progress still uses its context: the
+ *   release function is called once that callback has returned, as when a callback ends its own connection.
+ *   What the callback uses must live until then.
+ * - mrti_disable_callbacks returns with the callback in progress still running; no other one begins until
+ *   mrti_enable_callbacks.
+ * - The evoke functions evoke nothing, and mrti_connect after a lost connection fails with RTIinternalError.
+ *
+ * Only waits inside the core are seen: not a lock of the caller, nor a thread it joins.
  *
  * A mrti_connect that fails releases its context before it returns. A connection that is lost keeps its
  * context, to deliver Connection Lost, until the next mrti_connect that succeeds or one of the three
@@ -44,6 +61,16 @@
  * holding a lock of that ambassador.
  *
  * The end of the process
+ *
+ * mrti_end_connections is for the very end, after the destructors of the static objects of the program. It
+ * closes the connections still open to RTIs on the network, all at once: such an RTI would otherwise keep
+ * the federate joined for minutes, for it to come back (12.13), and resigns it now, with its automatic
+ * resign directive. It waits for the RTIs no longer than `limit`, and for no callback: a callback may have
+ * called `exit`. The federates of these connections get no callback from then on, Connection Lost included. A
+ * call of another thread that ends meanwhile keeps its thread for up to twice `limit`: it would report a
+ * failure to a program that is over. Without such a connection the function does nothing: an RTI inside the
+ * process ends with it. The core does not call it by itself, and nothing calls it when a signal, `abort` or
+ * `_Exit` ends the process.
  *
  * Nothing has to be released before the process ends: `exit` neither blocks nor crashes in the core. But
  * the callbacks of the MRTI_IMMEDIATE model go on while `exit` destroys the static objects of the program:
@@ -110,6 +137,8 @@ void mrti_buffer_free(mrti_buffer* buffer);
 void mrti_buffer_set(mrti_buffer* buffer, mrti_bytes content);
 int32_t mrti_core_version(mrti_buffer* version, mrti_buffer* failure);
 int32_t mrti_hla_version(mrti_buffer* version, mrti_buffer* failure);
+/* The last step of the process: see "The end of the process" above. `limit` in seconds. */
+void mrti_end_connections(double limit);
 
 /* ---- RTI ambassadors ---- */
 int32_t mrti_ambassador_new(int64_t* ambassador, mrti_buffer* failure);
@@ -137,7 +166,8 @@ int32_t mrti_resign(int64_t ambassador, int32_t action, mrti_buffer* failure);
 int32_t mrti_evoke_callback(int64_t ambassador, double minimum, int32_t* more, mrti_buffer* failure);
 int32_t mrti_evoke_multiple_callbacks(int64_t ambassador, double minimum, double maximum, int32_t* more,
                                       mrti_buffer* failure);
-/* mrti_disable_callbacks waits for the callback in progress on another thread, like mrti_close. */
+/* mrti_disable_callbacks waits for the callback in progress on another thread, like mrti_close, except in a
+ * circle (see above). */
 int32_t mrti_enable_callbacks(int64_t ambassador, mrti_buffer* failure);
 int32_t mrti_disable_callbacks(int64_t ambassador, mrti_buffer* failure);
 /* 0 not connected, 1 connected, 2 joined to a federation execution. */

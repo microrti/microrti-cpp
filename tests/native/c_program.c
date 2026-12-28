@@ -13,6 +13,7 @@ static const any_function every_function[] = {
    (any_function)mrti_buffer_set,
    (any_function)mrti_core_version,
    (any_function)mrti_hla_version,
+   (any_function)mrti_end_connections,
    (any_function)mrti_ambassador_new,
    (any_function)mrti_ambassador_new_embedded,
    (any_function)mrti_ambassador_free,

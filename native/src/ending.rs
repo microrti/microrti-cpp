@@ -4,9 +4,14 @@
 //! asks the standard library of Rust which thread it is on, and that panics once this data is gone. A
 //! static RTI ambassador is an ordinary way to write a federate, so its last calls must work: `ffi` has
 //! another thread carry them out when [`thread_data_is_gone`].
+//!
+//! The very last step of the process is [`crate::link::end_connections`]. From then on the other threads must
+//! not see their connections end, only the process: [`hold_back`] keeps them.
 
 use std::cell::Cell;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 struct Sentinel;
 
@@ -55,6 +60,33 @@ impl Drop for Delivery {
     }
 }
 
+/// The thread that ends the process, and until when the others are held back.
+static PROCESS_END: OnceLock<(usize, Instant)> = OnceLock::new();
+
+/// Tells that the calling thread is ending the process, which takes no longer than `limit`.
+pub fn process_ends(limit: Duration) {
+    // Twice the time: a thread let go when the process is about to end would report a failure after all.
+    let until = Instant::now() + limit.saturating_mul(2).min(Duration::from_secs(60));
+    let _ = PROCESS_END.set((this_thread(), until));
+}
+
+/// True once [`process_ends`] was called.
+pub fn process_is_ending() -> bool {
+    PROCESS_END.get().is_some()
+}
+
+/// Keeps the calling thread while another one ends the process. Its call may have failed because the
+/// connections were closed; an exception nobody expects at that moment would end the process with an error
+/// in place of the status given to `exit`. Not for ever: a static object may be destroyed after all this,
+/// and its destructor may wait for the calling thread.
+pub fn hold_back() {
+    if let Some(&(thread, until)) = PROCESS_END.get()
+        && thread != this_thread()
+    {
+        thread::sleep(until.saturating_duration_since(Instant::now()));
+    }
+}
+
 /// Tells when something is over.
 #[derive(Default)]
 pub struct Over {
@@ -76,6 +108,17 @@ impl Over {
         let mut over = self.over.lock().unwrap_or_else(PoisonError::into_inner);
         while !*over {
             over = self.changed.wait(over).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+    /// Waits no longer than until `deadline`.
+    pub fn wait_until(&self, deadline: Instant) {
+        let mut over = self.over.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*over {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            over = self.changed.wait_timeout(over, left).unwrap_or_else(PoisonError::into_inner).0;
         }
     }
 }

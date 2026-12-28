@@ -755,11 +755,15 @@ TEST_CASE("an ambassador may end inside its own callback")
    }
    std::int64_t const before = mrti_live_ambassadors();
    Acting federate;
+   Event pushed;
    Event done;
    int received = 0;
    std::unique_ptr<Mock> mock(new Mock());
    federate.act = [&](std::wstring const&) {
       ++received;
+      // With HLA_IMMEDIATE the first callback may come before the second announcement is made, and nothing can be
+      // announced to an ambassador that is gone.
+      pushed.wait();
       mock->release();
       done.announce();
    };
@@ -767,6 +771,7 @@ TEST_CASE("an ambassador may end inside its own callback")
    mock->join();
    synchronized(*mock, "first");
    synchronized(*mock, "second");
+   pushed.announce();
    if (model == HLA_EVOKED) {
       CHECK_FALSE(mock->rti().evokeMultipleCallbacks(1, 1));
    }
