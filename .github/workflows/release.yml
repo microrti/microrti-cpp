@@ -251,14 +251,15 @@ jobs:
             sh -euxc 'eval "$INSTALL"; .github/try-archive.sh dist/*.tar.gz'
       - name: On the machine, without its Rust
         if: ${{ !matrix.image }}
-        # Every folder of the path that has a cargo leaves it; the script refuses to run if one is left.
+        # Homebrew has others, in the folder of CMake too. This machine is thrown away after the job. The script
+        # refuses to run if a cargo is left.
         run: |
           rm -rf ~/.cargo/bin
           hash -r
           for attempt in 1 2 3 4 5; do
             cargo=$(command -v cargo) || break
             echo "without $cargo"
-            PATH=$(tr ':' '\n' <<< "$PATH" | grep -v -x -F "$(dirname "$cargo")" | paste -s -d : -)
+            rm "$cargo"
             hash -r
           done
           .github/try-archive.sh dist/microrti-cpp-*
