@@ -10,12 +10,15 @@ namespace microrti
    namespace internal
    {
       Variants::Variants(DataElement const& prototype)
-         : _discriminant(copyOf(prototype)), _alternatives(), _selected(false)
+         : _discriminant(copyOf(prototype)), _alternatives(), _declared(), _selected(false)
       {
       }
 
       Variants::Variants(Variants const& rhs)
-         : _discriminant(copyOf(*rhs._discriminant)), _alternatives(rhs._alternatives), _selected(rhs._selected)
+         : _discriminant(copyOf(*rhs._discriminant)),
+           _alternatives(rhs._alternatives),
+           _declared(rhs._declared),
+           _selected(rhs._selected)
       {
       }
 
@@ -35,6 +38,11 @@ namespace microrti
          return found == _alternatives.end() ? nullptr : &found->second.element();
       }
 
+      bool Variants::knows(Octets const& key) const
+      {
+         return find(key) != nullptr || _declared.count(key) != 0;
+      }
+
       void Variants::selectKey(Octets const& key)
       {
          _discriminant->decodeFrom(key, 0);
@@ -47,6 +55,7 @@ namespace microrti
          if (!_alternatives.insert(std::make_pair(key, std::move(alternative))).second) {
             refuse(L"the discriminant already has a variant");
          }
+         _declared.erase(key);
          selectKey(key);
       }
 
@@ -93,7 +102,11 @@ namespace microrti
 
       void Variants::select(DataElement const& discriminant)
       {
-         selectKey(keyOf(discriminant));
+         Octets const key = keyOf(discriminant);
+         if (!knows(key)) {
+            _declared.insert(key);
+         }
+         selectKey(key);
       }
 
       DataElement* Variants::selected() const
@@ -131,10 +144,11 @@ namespace microrti
          return boundary;
       }
 
-      std::size_t Variants::readDiscriminant(Octets const& buffer, std::size_t index)
+      std::size_t Variants::readDiscriminant(Octets const& buffer, std::size_t index, Octets& key) const
       {
-         std::size_t const at = readPart(*_discriminant, buffer, index, index);
-         _selected = true;
+         std::unique_ptr<DataElement> const received = copyOf(*_discriminant);
+         std::size_t const at = readPart(*received, buffer, index, index);
+         key = keyOf(*received);
          return at;
       }
 

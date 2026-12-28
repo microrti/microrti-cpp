@@ -9,7 +9,7 @@ use microrti_core::{LogicalTime, LogicalTimeInterval};
 use microrti_encoding::*;
 
 /// The version of `microrti-encoding` that `Cargo.toml` pins.
-const CRATE_VERSION: &str = "0.7.0";
+const CRATE_VERSION: &str = "0.8.1";
 
 fn hex(octets: &[u8]) -> String {
     octets.iter().map(|octet| format!("{octet:02x}")).collect::<Vec<_>>().join(" ")

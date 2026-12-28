@@ -15,8 +15,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-microrti-core = "=0.7.0"
-microrti-encoding = "=0.7.0"
+microrti-core = "=0.8.1"
+microrti-encoding = "=0.8.1"
 
 # A package of its own: not a member of a workspace above it.
 [workspace]

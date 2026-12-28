@@ -108,7 +108,8 @@ namespace
    {
       HLAvariantRecord made{octet(0)};
       made.addVariant(octet(1), int16(small)).addVariant(octet(2), float64(big));
-      made.setDiscriminant(octet(discriminant));
+      // 3 is declared without alternative, whatever is selected.
+      made.setDiscriminant(octet(3)).setDiscriminant(octet(discriminant));
       return made;
    }
 

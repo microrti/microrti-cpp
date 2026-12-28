@@ -1,4 +1,4 @@
-# Encodings made by the Rust crate microrti-encoding 0.7.0, to which the C++ elements are
+# Encodings made by the Rust crate microrti-encoding 0.8.1, to which the C++ elements are
 # compared octet for octet (rust_vectors_test.cpp).
 #
 # Printed by the program of tools/rust-vectors/encoding. Make the file again instead of editing it:

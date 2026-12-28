@@ -67,17 +67,120 @@ TEST_CASE("a variant record pads to the largest boundary of all the alternatives
    checkEncoding(wide, wideBlank, 8, "00 00 00 00 00 00 00 00 05");
 }
 
-TEST_CASE("a discriminant without alternative is the variant record")
+TEST_CASE("a discriminant declared without alternative is the variant record")
 {
-   HLAvariantRecord blank = example(1);
+   HLAvariantRecord blank = example(3);
+   blank.setDiscriminant(octet(1));
    checkEncoding(example(3), blank, 4, "03");
    CHECK(selected(blank.getDiscriminant()) == 3);
    CHECK_THROWS_AS(blank.getVariant(), EncoderException);
-   HLAfixedRecord around = record(example(1), octet(0));
+   HLAfixedRecord around = record(blank, octet(0));
    checkEncoding(record(example(3), octet(9)), around, 4, "03 09");
    // The alternatives are still there.
    blank.decode(data("01 00 00 00 00 00 00 07"));
    CHECK(as<HLAinteger32BE>(blank.getVariant()).get() == 7);
+}
+
+TEST_CASE("a variant record refuses a discriminant it does not know, and the fields after it are not misread")
+{
+   // The sender has an alternative for 4 that the receiver has not.
+   HLAvariantRecord sender = example(1);
+   sender.addVariant(octet(4), record(octet(0x11), octet(0x22)));
+   sender.setDiscriminant(octet(4));
+   std::string const sent = hex(record(sender, octet(9)).encode());
+
+   HLAfixedRecord receiver = record(example(1), octet(5));
+   std::string const before = hex(receiver.encode());
+   CHECK_THROWS_AS(receiver.decode(data(sent)), EncoderException);
+   // The variant record is as it was, and the field after it was not read from the octets of the alternative.
+   CHECK(hex(receiver.encode()) == before);
+   CHECK(as<HLAoctet>(receiver.get(1)).get() == 5);
+
+   HLAvariantRecord informed = example(1);
+   informed.addVariant(octet(4), record(octet(0), octet(0)));
+   HLAfixedRecord good = record(informed, octet(5));
+   good.decode(data(sent));
+   CHECK(hex(good.encode()) == sent);
+   CHECK(as<HLAoctet>(good.get(1)).get() == 9);
+
+   // Refusing it twice does not declare it.
+   HLAvariantRecord alone = example(1);
+   std::string const kept = hex(alone.encode());
+   CHECK_THROWS_AS(alone.decode(data("03")), EncoderException);
+   CHECK_THROWS_AS(alone.decode(data("03")), EncoderException);
+   CHECK(hex(alone.encode()) == kept);
+   HLAvariantRecord fresh{octet(1)};
+   CHECK_THROWS_AS(fresh.decode(data("01")), EncoderException);
+   CHECK_THROWS_AS(fresh.encode(), EncoderException);
+}
+
+TEST_CASE("a declaration goes with the copies of a variant record")
+{
+   HLAvariantRecord declared = example(3);
+   declared.setDiscriminant(octet(1));
+   HLAvariantRecord copy(declared);
+   copy.decode(data("03"));
+   CHECK(selected(copy.getDiscriminant()) == 3);
+   Element const clone = declared.clone();
+   clone->decode(data("03"));
+   CHECK(hex(clone->encode()) == "03");
+   // The elements an array makes are copies of its prototype.
+   HLAvariableArray array(declared);
+   array.decode(data("00 00 00 02 03 00 00 00 03"));
+   CHECK(array.size() == 2);
+   HLAvariableArray without(example(1));
+   CHECK_THROWS_AS(without.decode(data("00 00 00 02 03 00 00 00 03")), EncoderException);
+   // What a copy declares is its own.
+   copy.setDiscriminant(octet(6));
+   CHECK_THROWS_AS(declared.decode(data("06")), EncoderException);
+}
+
+TEST_CASE("a declared discriminant can be given a variant later")
+{
+   HLAvariantRecord element = example(3);
+   HLAinteger32BE lent(5);
+   CHECK_THROWS_AS(element.setVariant(octet(3), int32(5)), EncoderException);
+   CHECK_THROWS_AS(element.setVariantPointer(octet(3), &lent), EncoderException);
+   element.addVariant(octet(3), int32(5));
+   element.setDiscriminant(octet(3));
+   CHECK(hex(element.encode()) == "03 00 00 00 00 00 00 05");
+   element.decode(data("03 00 00 00 00 00 00 06"));
+   CHECK(as<HLAinteger32BE>(element.getVariant()).get() == 6);
+   // It is no longer an enumerator without alternative.
+   CHECK_THROWS_AS(element.decode(data("03")), EncoderException);
+   CHECK_THROWS_AS(element.addVariant(octet(3), int32(5)), EncoderException);
+   element.setDiscriminant(octet(4)).addVariantPointer(octet(4), &lent);
+   element.setDiscriminant(octet(4));
+   CHECK(&element.getVariant() == &lent);
+}
+
+TEST_CASE("a declaration does not make another datatype")
+{
+   // It changes no layout, and setDiscriminant, which declares, also selects.
+   CHECK(example(1).isSameTypeAs(example(3)));
+   CHECK(example(3).isSameTypeAs(example(1)));
+   HLAvariableArray array(example(1));
+   array.addElement(example(3));
+   CHECK(hex(array.encode()) == "00 00 00 01 03");
+   // An element of the caller is written by decoding: it must know the discriminant.
+   HLAvariantRecord lent = example(1);
+   array.setElementPointer(0, &lent);
+   CHECK_THROWS_AS(array.set(0, example(3)), EncoderException);
+   CHECK(selected(lent.getDiscriminant()) == 1);
+}
+
+TEST_CASE("a refused alternative leaves the record its discriminant")
+{
+   HLAvariantRecord plain = example(2);
+   CHECK_THROWS_AS(plain.decode(data("01 00 00 00 01 02")), EncoderException);
+   CHECK(selected(plain.getDiscriminant()) == 2);
+   HLAextendableVariantRecord element = extendable(2);
+   CHECK_THROWS_AS(element.decode(data("01 00 00 00 00 00 00 05 00 00 80 3f 00")), EncoderException);
+   CHECK(selected(element.getDiscriminant()) == 2);
+   // The octets it passes on, too.
+   element.decode(data("07 00 00 00 00 00 00 01 05"));
+   CHECK_THROWS_AS(element.decode(data("08 00 00 00 00 00 00 02 01")), EncoderException);
+   CHECK(hex(element.encode()) == "07 00 00 00 00 00 00 01 05");
 }
 
 TEST_CASE("the example of 4.14.10.3")
@@ -218,10 +321,6 @@ TEST_CASE_TEMPLATE("a record without a discriminant cannot be encoded", Record, 
    blank.addVariant(octet(1), octet(0));
    blank.decode(received.encode());
    CHECK(hex(blank.encode()) == hex(received.encode()));
-   Record fresh{octet(0)};
-   fresh.decode(element.encode());
-   CHECK(selected(fresh.getDiscriminant()) == 5);
-   CHECK(hex(fresh.encode()) == hex(element.encode()));
 }
 
 TEST_CASE_TEMPLATE("each way to name a discriminant selects it", Record, HLAvariantRecord,

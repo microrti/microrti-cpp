@@ -11,7 +11,8 @@
 // - The padding before the alternative is written whatever the length: equation (4) computes it from the
 //   discriminant and the length alone. When decoding, a length of 0 with fewer octets than that padding
 //   after it is a record that ends without it.
-// - The octets received for a discriminant without alternative here are kept and passed on when encoding.
+// - The octets received for a discriminant without alternative here are kept and passed on when encoding. It
+//   need not be declared, as in an HLAvariantRecord: the length says where what follows the record begins.
 // - An alternative must take exactly the announced length, and cannot have an octet boundary above 8.
 
 #include <RTI/encoding/HLAextendableVariantRecord.h>
@@ -110,8 +111,8 @@ namespace rti1516_2025
    {
       Decoding const decoding;
       need(buffer.size(), index, 0);
-      _impl->passedOn.clear();
-      size_t at = _impl->variants.readDiscriminant(buffer, index);
+      Octets key;
+      size_t at = _impl->variants.readDiscriminant(buffer, index, key);
       at = skip(buffer, index, at, COUNT_SIZE);
       size_t const length = readCount(buffer.data(), buffer.size(), at);
       at += COUNT_SIZE;
@@ -122,17 +123,18 @@ namespace rti1516_2025
 
       // In a buffer of its own, an alternative cannot read past the announced length.
       Octets octets(buffer.data() + at, buffer.data() + at + length);
-      DataElement* const alternative = _impl->variants.selected();
-      if (alternative == nullptr) {
-         _impl->passedOn.swap(octets);
-      } else {
+      DataElement* const alternative = _impl->variants.find(key);
+      if (alternative != nullptr) {
          checkBoundary(*alternative);
          size_t const used = alternative->decodeFrom(octets, 0);
          if (used != length) {
             refuse(L"an alternative of an HLAextendableVariantRecord takes " + std::to_wstring(used)
                + L" octet(s) of the " + std::to_wstring(length) + L" announced");
          }
+         octets.clear();
       }
+      _impl->variants.selectKey(key);
+      _impl->passedOn.swap(octets);
       return at + length;
    }
 

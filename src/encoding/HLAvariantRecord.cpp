@@ -2,8 +2,8 @@
 //
 // HLAvariantRecord (IEEE 1516.2-2025, 4.14.10.2): the discriminant, padding to the largest octet boundary of
 // all the alternatives, then the alternative the discriminant selects, and nothing after it. The sender and
-// the receiver must therefore have the same alternatives. Without one for the discriminant (variants.h), the
-// record is the discriminant alone, without padding.
+// the receiver must therefore have the same alternatives. Without one for the discriminant, which
+// setDiscriminant must have declared (variants.h), the record is the discriminant alone, without padding.
 
 #include <RTI/encoding/HLAvariantRecord.h>
 
@@ -79,12 +79,19 @@ namespace rti1516_2025
    {
       Decoding const decoding;
       need(buffer.size(), index, 0);
-      size_t at = _impl->variants.readDiscriminant(buffer, index);
-      DataElement* const alternative = _impl->variants.selected();
+      Variants& variants = _impl->variants;
+      Octets key;
+      size_t at = variants.readDiscriminant(buffer, index, key);
+      if (!variants.knows(key)) {
+         refuse(L"a discriminant of an HLAvariantRecord that has no variant, and was not declared without one by "
+                L"setDiscriminant");
+      }
+      DataElement* const alternative = variants.find(key);
       if (alternative != nullptr) {
-         at = skip(buffer, index, at, _impl->variants.boundary());
+         at = skip(buffer, index, at, variants.boundary());
          at = readPart(*alternative, buffer, index, at);
       }
+      variants.selectKey(key);
       return at;
    }
 

@@ -90,6 +90,7 @@ namespace
       HLAvariantRecord made{octet(1)};
       made.addVariant(octet(0), variableArray(HLAunicodeString()));
       made.addVariant(octet(2), float64(0));
+      made.setDiscriminant(octet(3));
       made.addVariant(octet(1), int16(0));
       return made;
    }

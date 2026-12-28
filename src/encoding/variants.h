@@ -5,14 +5,20 @@
 // Discriminants are compared by their octets. The header offers DataElement::hash for that, but two
 // discriminants may have one hash.
 //
-// The interface has no way to say that an enumerator has no alternative: a null pointer is refused, and an
-// element without octets is an alternative all the same. So a discriminant that is selected and has nothing
-// added for it is that enumerator (4.14.10.2: the record is then the discriminant alone), when encoding and
-// when decoding, and only getVariant fails. A record whose discriminant was never selected cannot be encoded.
+// An enumerator without alternative (4.14.10.2: the record is then the discriminant alone) has no method of
+// its own in the interface: a null pointer is refused, and an element without octets is an alternative all the
+// same. It is declared by setDiscriminant, given a discriminant nothing was added for. The record then knows
+// it, as a discriminant with a variant: it can be encoded and decoded, and only getVariant fails.
+//
+// The declaration matters when decoding. An HLAvariantRecord does not say how long it is: taking a
+// discriminant nobody declared would read the alternative of a sender that has one as the fields that follow.
+//
+// A record whose discriminant was never selected cannot be encoded.
 #pragma once
 
 #include <map>
 #include <memory>
+#include <set>
 
 #include "encoding/slot.h"
 #include "encoding/wire.h"
@@ -28,8 +34,8 @@ namespace microrti
          Variants(Variants const& rhs);
          Variants& operator=(Variants const&) = delete;
 
-         // The selected discriminant, or the prototype. One element for the life of the record: selecting and
-         // decoding write into it, so a reference to it stays good.
+         // The selected discriminant, or the prototype. One element for the life of the record: selecting
+         // writes into it, so a reference to it stays good.
          DataElement const& discriminant() const
          {
             return *_discriminant;
@@ -45,6 +51,8 @@ namespace microrti
          void addPointer(DataElement const& discriminant, DataElement* lent);
          void set(DataElement const& discriminant, DataElement const& value);
          void setPointer(DataElement const& discriminant, DataElement* lent);
+
+         // Selects a discriminant, and declares it if it has no alternative.
          void select(DataElement const& discriminant);
 
          // The alternative of the selected discriminant, null if it has none; refuses if none is selected.
@@ -59,11 +67,21 @@ namespace microrti
          // The largest octet boundary of all the alternatives, 1 without any.
          unsigned int boundary() const;
 
-         // Decodes the discriminant and selects it. Returns the index after it.
-         std::size_t readDiscriminant(Octets const& buffer, std::size_t index);
+         // Decodes a discriminant and gives its octets, which `find`, `knows` and `selectKey` take. Nothing is
+         // selected yet: a value that is refused leaves the record its discriminant. Returns the index after it.
+         std::size_t readDiscriminant(Octets const& buffer, std::size_t index, Octets& key) const;
 
-         // True if both have the same discriminant datatype, the same discriminants, and the same datatype
-         // for each: the layout of a variant record depends on all of its alternatives.
+         // The alternative of a discriminant, null if it has none.
+         DataElement* find(Octets const& key) const;
+
+         // True if a discriminant has an alternative or was declared without one.
+         bool knows(Octets const& key) const;
+
+         void selectKey(Octets const& key);
+
+         // True if both have the same discriminant datatype, the same discriminants with an alternative, and
+         // the same datatype for each: the layout of a variant record depends on all of its alternatives. A
+         // declared discriminant changes no layout, and selecting one does not make another datatype.
          bool sameTypes(Variants const& other) const;
 
       private:
@@ -72,11 +90,10 @@ namespace microrti
          Octets keyOf(DataElement const& discriminant) const;
          void insert(DataElement const& discriminant, Slot alternative);
          void replace(DataElement const& discriminant, DataElement const& value, DataElement* lent);
-         void selectKey(Octets const& key);
-         DataElement* find(Octets const& key) const;
 
          std::unique_ptr<DataElement> const _discriminant;
          Alternatives _alternatives;
+         std::set<Octets> _declared;
          bool _selected;
       };
    }
