@@ -18,3 +18,11 @@ microrti_add_api_test(test_core SOURCES
    slice_test.cpp)
 target_compile_definitions(test_core PRIVATE
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
+
+# The first federation of the README, and one participant alone in the chat, on the RTI inside the process.
+if (TARGET hello)
+   add_test(NAME example_hello COMMAND hello)
+   set_tests_properties(example_hello PROPERTIES PASS_REGULAR_EXPRESSION "received: hello, federation")
+   add_test(NAME example_chat COMMAND ${CMAKE_COMMAND} "-DCHAT=$<TARGET_FILE:chat>" -P
+            "${CMAKE_CURRENT_SOURCE_DIR}/chat_test.cmake")
+endif ()
