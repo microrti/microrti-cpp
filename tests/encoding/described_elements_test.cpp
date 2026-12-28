@@ -19,6 +19,7 @@
 
 #include "checks.h"
 #include "described_values.h"
+#include "foundation/text.h"
 
 using namespace encoding_tests;
 
@@ -865,7 +866,7 @@ TEST_CASE("the octets are those of the datatype, or there are none")
          REQUIRE(hex(element->clone()->encode()) == expected);
          ++right;
       } else {
-         INFO("refused: " << std::string(why.begin(), why.end()));
+         INFO("refused: " << microrti::internal::toUtf8(why));
          REQUIRE(values.undescribed());
          ++refused;
       }
@@ -875,7 +876,7 @@ TEST_CASE("the octets are those of the datatype, or there are none")
          REQUIRE(hex(blank->encode()) == expected);
          ++decoded;
       } else {
-         INFO("refused: " << std::string(why.begin(), why.end()));
+         INFO("refused: " << microrti::internal::toUtf8(why));
          bool const allowed = values.undescribed() || values.partial();
          REQUIRE(allowed);
          ++notTaken;
