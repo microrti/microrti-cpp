@@ -1,0 +1,291 @@
+name: Release
+
+# One archive per platform: the headers, the three libraries, the CMake package, the core alone, the licences. Each
+# is built on its platform and tested there, then unpacked where there is a C++ compiler, CMake and no Rust.
+#
+# A tag `vX.Y.Z` then publishes the archives, with their SHA-256, as a release of GitHub (docs/RELEASING.md): the
+# tag is the decision. A manual run, or a push of a branch that changes what the archives are made of, is a trial:
+# it builds and tries, and publishes nothing.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    branches: ["**"]
+    paths:
+      - .github/workflows/release.yml
+      - .github/build-archive.sh
+      - .github/try-archive.sh
+      - .github/third-party-licenses.py
+      - CMakeLists.txt
+      - cmake/**
+      - native/**
+      - src/CMakeLists.txt
+      - src/fedtime/**
+      - src/libauth/**
+      - src/standins/**
+      - tests/package/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  version:
+    name: version and licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The version of the archives
+        id: version
+        # A tag is the version of CMakeLists.txt and of the crate, and has its section in the changelog.
+        run: |
+          version=$(sed -n 's/^project(microrti-cpp VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' native/Cargo.toml | head -1)
+          echo "CMakeLists.txt $version, native/Cargo.toml $crate"
+          if [ -z "$version" ] || [ "$crate" != "$version" ]; then
+            echo "::error::the version of native/Cargo.toml ($crate) is not the one of CMakeLists.txt ($version)"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME, but CMakeLists.txt has the version $version"
+              exit 1
+            fi
+            if ! grep -q -F "## [$version]" CHANGELOG.md; then
+              echo "::error::CHANGELOG.md has no section for $version"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: The licences of what the core holds
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          python3 .github/third-party-licenses.py THIRD-PARTY-LICENSES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licences
+          path: THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+
+  archive:
+    name: archive ${{ matrix.platform }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: built in the images of the Python wheels, for glibc 2.28 and newer and for musl 1.2. For glibc the
+          # C++ layer is compiled with the compiler of that system, GCC 8, not with the newer one of the image: a
+          # library serves the federates of its compiler and of later ones (cmake/MicroRTINaming.cmake).
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            image: quay.io/pypa/manylinux_2_28_x86_64
+            prepare: dnf install --assumeyes --quiet gcc-c++
+            options: -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_CXX_COMPILER=/usr/bin/g++
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            image: quay.io/pypa/manylinux_2_28_aarch64
+            prepare: dnf install --assumeyes --quiet gcc-c++
+            options: -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_CXX_COMPILER=/usr/bin/g++
+          - platform: linux-musl-x86_64
+            runner: ubuntu-24.04
+            image: quay.io/pypa/musllinux_1_2_x86_64
+          - platform: linux-musl-aarch64
+            runner: ubuntu-24.04-arm
+            image: quay.io/pypa/musllinux_1_2_aarch64
+          # macOS: the compiler is named, for the names of the libraries to change by decision only.
+          - platform: macos-aarch64
+            runner: macos-15
+            xcode: /Applications/Xcode_16.4.app
+            options: -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            xcode: /Applications/Xcode_16.4.app
+            options: -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+          # Windows: the toolset of Visual Studio 2022.
+          - platform: windows-x86_64
+            runner: windows-2025
+            options: -A x64 -T v143
+          - platform: windows-aarch64
+            runner: windows-11-arm
+            options: -A ARM64 -T v143
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      OPTIONS: ${{ matrix.options }}
+      # The oldest macOS of the core, as of the C++ layer.
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.platform == 'macos-x86_64' && '10.13' || '11.0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licences
+          path: licences
+      - name: Build in the image of the platform
+        if: matrix.image
+        env:
+          IMAGE: ${{ matrix.image }}
+          PREPARE: ${{ matrix.prepare }}
+        run: |
+          docker run --rm --volume "$PWD:/io" --workdir /io --env PLATFORM --env OPTIONS --env PREPARE \
+            "$IMAGE" sh -euxc '
+            $PREPARE
+            curl --proto "=https" --tlsv1.2 --silent --show-error --fail https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable
+            . "$HOME/.cargo/env"
+            .github/build-archive.sh "$PLATFORM" licences/THIRD-PARTY-LICENSES.txt $OPTIONS
+          '
+      - name: Build
+        if: ${{ !matrix.image }}
+        env:
+          DEVELOPER_DIR: ${{ matrix.xcode && format('{0}/Contents/Developer', matrix.xcode) || '' }}
+        run: |
+          if [ -z "$DEVELOPER_DIR" ]; then unset DEVELOPER_DIR; fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          .github/build-archive.sh "$PLATFORM" licences/THIRD-PARTY-LICENSES.txt $OPTIONS
+      - name: What the libraries need of the system
+        # The newest glibc and C++ library symbols, the oldest macOS.
+        run: |
+          library=$(find dist -name 'librti1516*' ! -name '*.lib' | sort | head -1)
+          echo "$library"
+          case "$PLATFORM" in
+            linux-*)
+              objdump -p "$library" | grep -E 'NEEDED|SONAME'
+              objdump -T "$library" | grep -o -E '(GLIBC|GLIBCXX|CXXABI)_[0-9.]+' | sort -u -V \
+                | awk -F_ '{ newest[$1] = $0 } END { for (name in newest) print newest[name] }' ;;
+            macos-*) otool -L "$library"; otool -l "$library" | grep -A 4 LC_BUILD_VERSION ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  try:
+    name: try ${{ matrix.name }}
+    needs: archive
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest glibc and the oldest GCC the libraries are built for, then a newer system.
+          - name: linux-x86_64 on AlmaLinux 8
+            platform: linux-x86_64
+            runner: ubuntu-24.04
+            image: almalinux:8
+            install: dnf install --assumeyes --quiet gcc-c++ make cmake
+          - name: linux-aarch64 on AlmaLinux 8
+            platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            image: almalinux:8
+            install: dnf install --assumeyes --quiet gcc-c++ make cmake
+          - name: linux-x86_64 on Ubuntu 24.04
+            platform: linux-x86_64
+            runner: ubuntu-24.04
+            image: ubuntu:24.04
+            install: apt-get update --quiet=2 && apt-get install --yes --quiet=2 g++ make cmake
+          - name: linux-aarch64 on Ubuntu 24.04
+            platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            image: ubuntu:24.04
+            install: apt-get update --quiet=2 && apt-get install --yes --quiet=2 g++ make cmake
+          - name: linux-musl-x86_64 on Alpine Linux
+            platform: linux-musl-x86_64
+            runner: ubuntu-24.04
+            image: alpine:3.25
+            install: apk add --no-cache --quiet g++ make cmake
+          - name: linux-musl-aarch64 on Alpine Linux
+            platform: linux-musl-aarch64
+            runner: ubuntu-24.04-arm
+            image: alpine:3.25
+            install: apk add --no-cache --quiet g++ make cmake
+          - { name: macos-aarch64, platform: macos-aarch64, runner: macos-15 }
+          - { name: macos-x86_64, platform: macos-x86_64, runner: macos-15-intel }
+          - { name: windows-x86_64, platform: windows-x86_64, runner: windows-2025 }
+          - { name: windows-aarch64, platform: windows-aarch64, runner: windows-11-arm }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-${{ matrix.platform }}
+          path: dist
+      - name: In a container with a compiler and CMake
+        if: matrix.image
+        env:
+          IMAGE: ${{ matrix.image }}
+          INSTALL: ${{ matrix.install }}
+        run: |
+          docker run --rm --volume "$PWD:/io" --workdir /io --env INSTALL --env LANG=C.UTF-8 "$IMAGE" \
+            sh -euxc 'eval "$INSTALL"; .github/try-archive.sh dist/*.tar.gz'
+      - name: On the machine, without its Rust
+        if: ${{ !matrix.image }}
+        run: |
+          rm -rf ~/.cargo/bin
+          hash -r
+          .github/try-archive.sh dist/microrti-cpp-*
+
+  publish:
+    name: publish the release
+    # Only a tag of this repository; never a trial, never a fork.
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'microrti/microrti-cpp'
+    needs: [version, archive, try]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: The eight archives and their sums
+        run: |
+          cd dist
+          for platform in linux-aarch64 linux-musl-aarch64 linux-musl-x86_64 linux-x86_64 macos-aarch64 macos-x86_64; do
+            echo "microrti-cpp-$VERSION-$platform.tar.gz"
+          done > ../expected
+          for platform in windows-aarch64 windows-x86_64; do
+            echo "microrti-cpp-$VERSION-$platform.zip"
+          done >> ../expected
+          ls | sort | diff -u ../expected -
+          for archive in *; do sha256sum "$archive" > "$archive.sha256"; done
+          cat ./*.sha256 > sha256.sum
+          sha256sum --check sha256.sum
+      - name: The section of the changelog
+        run: |
+          awk -v heading="## [$VERSION]" 'index($0, heading) == 1 { found = 1; next } /^## \[/ { found = 0 } found' \
+            CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+      - name: Publish
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "MicroRTI for C++ $VERSION" \
+            --notes-file notes.md dist/*
