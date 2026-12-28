@@ -53,6 +53,17 @@ def reexported(library, symbols):
     return {name[1:] for name in re.findall(r"\(indirect\) external (\S+)", run(symbols or "nm", "-gm", library))}
 
 
+def equivalents(name):
+    """The names the linker may have for a function that Clang gives this one."""
+    # Clang names a destructor for Microsoft as the one that destroys virtual bases too, which no class has here:
+    # ??_DClass@space@@QEAAXXZ. The plain one says whether it is virtual: ??1Class@space@@UEAA@XZ.
+    destructor = re.match(r"\?\?_D(.+@@)Q(.*)XXZ$", name)
+    if destructor:
+        return {"??1%s%s%s@XZ" % (destructor.group(1), access, destructor.group(2)) for access in "QUIM"}
+    # An abstract class has only the constructor of a base, C2 in the place of C1, with some compilers.
+    return {name, re.sub(r"([CD])1E", r"\g<1>2E", name, count=1)}
+
+
 def owner(name):
     """The namespace of the public headers a symbol is in, and the class or function there; or None."""
     spaces = "|".join(NAMESPACES)
@@ -177,10 +188,7 @@ def main():
         if len(headers.functions) < 500:
             failures.append("only %d declarations read: the headers were not understood" % len(headers.functions))
         for name, (library, readable) in sorted(headers.functions.items(), key=lambda item: item[1][1]):
-            # An abstract class has only the constructor of a base, C2 in the place of C1, with some compilers; and
-            # Clang names a destructor for Microsoft as the one that destroys virtual bases too, which no class has.
-            base = re.sub(r"^\?\?_D", "??1", re.sub(r"([CD])1E", r"\g<1>2E", name, count=1))
-            if name not in libraries[library] and base not in libraries[library]:
+            if not libraries[library].intersection(equivalents(name)):
                 failures.append("%s does not export %s (%s)" % (library, readable, name))
         for readable in headers.unmarked:
             failures.append("%s is declared, not defined, and not marked for export" % readable)
