@@ -5,10 +5,15 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <RTI/VariableLengthData.h>
 
+#include "foundation/data.h"
+
 using rti1516_2025::VariableLengthData;
+using rti1516_2025::VariableLengthDataFriend;
 
 namespace
 {
@@ -90,6 +95,27 @@ TEST_CASE("the octets are placed for any type")
       VariableLengthData const data(octets.data(), octets.size());
       CHECK(reinterpret_cast<std::uintptr_t>(data.data()) % alignof(double) == 0);
    }
+}
+
+TEST_CASE("octets given by the library are kept, not copied")
+{
+   std::vector<char> octets(1000, 'x');
+   char const* const place = octets.data();
+   VariableLengthData data("abc", 3);
+   CHECK(VariableLengthDataFriend::vector(data) == nullptr);
+   VariableLengthDataFriend::give(data, std::move(octets));
+   CHECK(data.data() == place);
+   CHECK(data.size() == 1000);
+   REQUIRE(VariableLengthDataFriend::vector(data) != nullptr);
+   CHECK(VariableLengthDataFriend::vector(data)->data() == place);
+   char lent[] = "lent";
+   data.setDataPointer(lent, 4);
+   CHECK(VariableLengthDataFriend::vector(data) == nullptr);
+   VariableLengthDataFriend::give(data, std::vector<char>{'a', 'b'});
+   CHECK(content(data) == "ab");
+   VariableLengthDataFriend::give(data, std::vector<char>());
+   CHECK(data.size() == 0);
+   CHECK(VariableLengthDataFriend::vector(data) == nullptr);
 }
 
 TEST_CASE("a copy has octets of its own")

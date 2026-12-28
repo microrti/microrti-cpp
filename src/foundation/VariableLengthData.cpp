@@ -1,10 +1,10 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-#include <RTI/VariableLengthData.h>
+#include "foundation/data.h"
 
 #include <cstddef>
 #include <cstring>
-#include <vector>
+#include <utility>
 
 namespace rti1516_2025
 {
@@ -51,10 +51,22 @@ namespace rti1516_2025
          } else if (size != 0) {
             std::memmove(_few, data, size);
          }
-         releaseTaken();
-         _many.swap(many);
-         _data = size == 0 ? nullptr : (size > sizeof _few ? _many.data() : _few);
-         _size = size;
+         own(std::move(many), size);
+      }
+
+      void give(std::vector<char>&& octets)
+      {
+         if (octets.size() > sizeof _few) {
+            std::size_t const size = octets.size();
+            own(std::move(octets), size);
+         } else {
+            assign(octets.data(), octets.size());
+         }
+      }
+
+      std::vector<char> const* vector() const
+      {
+         return _data != nullptr && _data == _many.data() ? &_many : nullptr;
       }
 
       void refer(void* data, size_t size, VariableLengthDataDeleteFunction release, bool take)
@@ -68,6 +80,15 @@ namespace rti1516_2025
       }
 
    private:
+      // `size` octets of its own, in `many` or already in `_few`.
+      void own(std::vector<char>&& many, size_t size)
+      {
+         releaseTaken();
+         _many = std::move(many);
+         _data = size == 0 ? nullptr : (size > sizeof _few ? _many.data() : _few);
+         _size = size;
+      }
+
       void releaseTaken()
       {
          if (_taken != nullptr) {
@@ -137,5 +158,15 @@ namespace rti1516_2025
    void VariableLengthData::takeDataPointer(void* inData, size_t inSize, VariableLengthDataDeleteFunction func)
    {
       _impl->refer(inData, inSize, func, true);
+   }
+
+   void VariableLengthDataFriend::give(VariableLengthData& data, std::vector<char>&& octets)
+   {
+      data._impl->give(std::move(octets));
+   }
+
+   std::vector<char> const* VariableLengthDataFriend::vector(VariableLengthData const& data)
+   {
+      return data._impl->vector();
    }
 }

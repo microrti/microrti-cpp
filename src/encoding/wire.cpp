@@ -2,9 +2,11 @@
 
 #include "encoding/wire.h"
 
-#include <cstring>
+#include <utility>
 
 #include <RTI/encoding/EncodingExceptions.h>
+
+#include "foundation/data.h"
 
 using rti1516_2025::Integer64;
 using rti1516_2025::VariableLengthData;
@@ -145,16 +147,21 @@ namespace microrti
       {
          Octets buffer;
          element.encodeInto(buffer);
-         data.setData(buffer.data(), buffer.size());
+         rti1516_2025::VariableLengthDataFriend::give(data, std::move(buffer));
       }
 
       void decodeAll(DataElement& element, VariableLengthData const& data)
       {
-         Octets buffer(data.size());
-         if (!buffer.empty()) {
-            std::memcpy(buffer.data(), data.data(), buffer.size());
+         if (Octets const* const present = rti1516_2025::VariableLengthDataFriend::vector(data)) {
+            element.decodeFrom(*present, 0);
+            return;
          }
-         element.decodeFrom(buffer, 0);
+         Octets copy;
+         if (data.size() != 0) {
+            Octet const* const first = static_cast<Octet const*>(data.data());
+            copy.assign(first, first + data.size());
+         }
+         element.decodeFrom(copy, 0);
       }
 
       Integer64 hashOf(DataElement const& element)
