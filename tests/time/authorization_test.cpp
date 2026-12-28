@@ -177,6 +177,9 @@ TEST_CASE("credentials that are not a password")
    PasswordVariable const variable("sesame");
    std::unique_ptr<Authorizer> const service = authorizer();
    CHECK(codeOf(*service, HLAplainTextPassword(L"sesame")) == AuthorizationResult::AUTHORIZED);
+   // The password and a null character after it.
+   HLAplainTextPassword const longer(std::wstring(L"sesame\0", 7));
+   CHECK(codeOf(*service, longer) == AuthorizationResult::UNAUTHORIZED);
    CHECK(codeOf(*service, HLAplainTextPassword(data("00000001"))) == AuthorizationResult::INVALID_CREDENTIALS);
    CHECK(codeOf(*service, HLAnoCredentials()) == AuthorizationResult::UNAUTHORIZED);
    Credentials const notEmpty(L"HLAnoCredentials", data("00"));
