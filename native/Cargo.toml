@@ -1,0 +1,39 @@
+[package]
+name = "microrti-cpp"
+description = "The core of MicroRTI for C++: the MicroRTI federate client and embedded RTI behind a C interface."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/microrti/microrti-cpp"
+publish = false
+
+[lib]
+name = "microrti_core"
+# CMake asks for the one it links: the static library, or the DLL on Windows.
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+# A resolved directory without the `\\?\` prefix of Windows, when it means the same without it.
+dunce = "1.0.5"
+# `test-util` gives the scripted link `MockLink`, which the tests of the C++ side drive through the
+# functions `mrti_mock_*`.
+microrti-client = { version = "0.8.1", features = ["fedpro", "embedded", "test-util"] }
+microrti-proto = "0.8.1"
+# The version `microrti-proto` generates its messages for.
+prost = "0.14"
+
+[lints.rust]
+# A C interface takes and returns pointers: `src/ffi.rs` is the only file that may use `unsafe`.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+debug = false
+strip = "debuginfo"
+lto = true
+codegen-units = 1

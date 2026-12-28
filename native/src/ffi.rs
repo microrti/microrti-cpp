@@ -1,0 +1,881 @@
+//! The functions of `include/microrti_core.h`, which documents them.
+//!
+//! The only file with `unsafe` code. Each function first turns its pointers into values of its own, then
+//! calls the client inside [`guard`], which catches a panic and writes a failure as `name\ndetails`.
+//!
+//! What every function relies on, and the C++ side guarantees:
+//!
+//! * an [`Input`] with a non-null `data` points to `length` readable octets for the duration of the call;
+//! * an output pointer is null or valid for a write, and a [`Buffer`] is zero-initialized or was filled by
+//!   this library and not released since;
+//! * the functions and the context given to [`mrti_connect`] may be used from any thread until the release
+//!   function is called.
+#![allow(unsafe_code)]
+#![allow(clippy::missing_safety_doc)]
+
+use std::any::Any;
+use std::ffi::c_void;
+use std::mem::ManuallyDrop;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
+
+use microrti_client::embedded::{EmbeddedRti, FomUrlPolicy, RtiConfig};
+use microrti_client::proto;
+use microrti_client::testing::MockLink;
+use microrti_client::{
+    CallbackModel, Credentials, ExceptionKind, FomModule, HLA_VERSION, ResignAction, RtiConfiguration,
+    RtiError, RtiResult,
+};
+use prost::Message;
+
+use crate::ambassador::{AMBASSADORS, Ambassador, Source};
+use crate::embedded::{EMBEDDED, is_shared, shared};
+
+/// `MRTI_ABI_VERSION` of the header this file implements.
+pub const ABI_VERSION: u32 = 1;
+
+const OK: i32 = 0;
+const FAILED: i32 = 1;
+
+/// `mrti_bytes`: octets lent by the caller, or nothing when `data` is null.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Input {
+    data: *const u8,
+    length: usize,
+}
+
+impl Input {
+    fn lend(bytes: Option<&[u8]>) -> Self {
+        match bytes {
+            Some(bytes) => Input { data: bytes.as_ptr(), length: bytes.len() },
+            None => Input { data: std::ptr::null(), length: 0 },
+        }
+    }
+
+    /// The octets.
+    ///
+    /// # Safety
+    /// See the documentation of the module; the slice must not outlive the call.
+    unsafe fn optional<'a>(self) -> Option<&'a [u8]> {
+        if self.data.is_null() {
+            None
+        } else if self.length == 0 {
+            Some(&[])
+        } else {
+            // SAFETY: not null, and the caller lends `length` readable octets.
+            Some(unsafe { std::slice::from_raw_parts(self.data, self.length) })
+        }
+    }
+}
+
+/// `mrti_buffer`: octets owned by this library in the hands of the caller.
+#[repr(C)]
+pub struct Buffer {
+    data: *mut u8,
+    length: usize,
+    capacity: usize,
+}
+
+impl Buffer {
+    /// Empties the buffer and releases what it held.
+    fn clear(&mut self) {
+        let (data, length, capacity) = (self.data, self.length, self.capacity);
+        *self = Buffer { data: std::ptr::null_mut(), length: 0, capacity: 0 };
+        if !data.is_null() {
+            // SAFETY: a non-null buffer was filled by `fill`, from a vector of these length and capacity,
+            // and was not released since: it was emptied above.
+            drop(unsafe { Vec::from_raw_parts(data, length, capacity) });
+        }
+    }
+
+    fn fill(&mut self, content: Vec<u8>) {
+        self.clear();
+        let mut content = ManuallyDrop::new(content);
+        *self = Buffer { data: content.as_mut_ptr(), length: content.len(), capacity: content.capacity() };
+    }
+}
+
+/// Fills a buffer of the caller.
+///
+/// # Safety
+/// See the documentation of the module.
+unsafe fn fill(buffer: *mut Buffer, content: Vec<u8>) {
+    // SAFETY: null or valid, exclusively lent for the duration of the call.
+    if let Some(buffer) = unsafe { buffer.as_mut() } {
+        buffer.fill(content);
+    }
+}
+
+/// Writes a number of the caller.
+///
+/// # Safety
+/// See the documentation of the module.
+unsafe fn put<T>(target: *mut T, value: T) {
+    if !target.is_null() {
+        // SAFETY: not null, and valid for a write.
+        unsafe { target.write(value) };
+    }
+}
+
+fn panic_text(payload: Box<dyn Any + Send>) -> String {
+    let text = match payload.downcast_ref::<&'static str>() {
+        Some(text) => (*text).to_owned(),
+        None => payload.downcast_ref::<String>().cloned().unwrap_or_else(|| "unknown panic".to_owned()),
+    };
+    // A payload whose destructor panics is rare and never ours: leak it instead of running it.
+    std::mem::forget(payload);
+    format!("the core of MicroRTI for C++ panicked: {text}")
+}
+
+/// Runs the body of a function; an error or a panic becomes the failure of the caller.
+///
+/// # Safety
+/// See the documentation of the module.
+unsafe fn guard(failure: *mut Buffer, body: impl FnOnce() -> RtiResult<()>) -> i32 {
+    let (name, details) = match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(Ok(())) => return OK,
+        Ok(Err(error)) => (error.kind.name().to_owned(), error.message),
+        Err(payload) => (ExceptionKind::RTIinternalError.name().to_owned(), panic_text(payload)),
+    };
+    // SAFETY: promised by the caller of this function.
+    unsafe { fill(failure, format!("{name}\n{details}").into_bytes()) };
+    FAILED
+}
+
+/// Runs a function without a failure to report.
+fn quietly(body: impl FnOnce()) {
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(body)) {
+        std::mem::forget(payload);
+    }
+}
+
+fn required<'a>(value: Option<&'a [u8]>, what: &str) -> RtiResult<&'a [u8]> {
+    value.ok_or_else(|| RtiError::internal(format!("{what} is missing")))
+}
+
+fn text<'a>(value: Option<&'a [u8]>, what: &str) -> RtiResult<&'a str> {
+    std::str::from_utf8(required(value, what)?)
+        .map_err(|error| RtiError::internal(format!("{what} is not UTF-8: {error}")))
+}
+
+fn optional_text<'a>(value: Option<&'a [u8]>, what: &str) -> RtiResult<Option<&'a str>> {
+    if value.is_none() { Ok(None) } else { text(value, what).map(Some) }
+}
+
+fn decode<M: Message + Default>(bytes: &[u8], what: &str) -> RtiResult<M> {
+    M::decode(bytes).map_err(|error| RtiError::internal(format!("malformed {what}: {error}")))
+}
+
+/// A duration given in seconds: nothing for a negative number or one that is no number, without end for
+/// one too long to be represented.
+fn seconds(value: f64) -> Duration {
+    if value.is_nan() || value <= 0.0 {
+        Duration::ZERO
+    } else {
+        Duration::try_from_secs_f64(value).unwrap_or(Duration::MAX)
+    }
+}
+
+/// Messages one after the other, each after its length on four octets, big endian.
+fn framed(messages: impl Iterator<Item = Vec<u8>>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for message in messages {
+        bytes.extend_from_slice(&u32::try_from(message.len()).unwrap_or(u32::MAX).to_be_bytes());
+        bytes.extend_from_slice(&message);
+    }
+    bytes
+}
+
+fn count(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+// ---- The library ----
+
+/// `mrti_abi_version`
+#[unsafe(no_mangle)]
+pub extern "C" fn mrti_abi_version() -> u32 {
+    ABI_VERSION
+}
+
+/// `mrti_buffer_free`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_buffer_free(buffer: *mut Buffer) {
+    // SAFETY: null or valid, exclusively lent for the duration of the call.
+    if let Some(buffer) = unsafe { buffer.as_mut() } {
+        buffer.clear();
+    }
+}
+
+/// `mrti_buffer_set`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_buffer_set(buffer: *mut Buffer, content: Input) {
+    // SAFETY: promised by the caller.
+    unsafe { fill(buffer, content.optional().unwrap_or_default().to_vec()) };
+}
+
+/// `mrti_core_version`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_core_version(version: *mut Buffer, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            fill(version, env!("CARGO_PKG_VERSION").into());
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_hla_version`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_hla_version(version: *mut Buffer, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            fill(version, HLA_VERSION.into());
+            Ok(())
+        })
+    }
+}
+
+// ---- RTI ambassadors ----
+
+/// `mrti_ambassador_new`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_ambassador_new(ambassador: *mut i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            put(ambassador, AMBASSADORS.insert(Ambassador::new(Source::Global)));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_ambassador_new_embedded`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_ambassador_new_embedded(
+    embedded: i64,
+    ambassador: *mut i64,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let rti = EMBEDDED.get(embedded)?;
+            let source = Source::Embedded(EmbeddedRti::clone(&rti));
+            put(ambassador, AMBASSADORS.insert(Ambassador::new(source)));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_ambassador_free`
+#[unsafe(no_mangle)]
+pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
+    // Dropping the ambassador ends its connection, like `mrti_close`.
+    quietly(|| drop(AMBASSADORS.remove(ambassador)));
+}
+
+/// `mrti_deliver`
+pub type Deliver =
+    unsafe extern "C" fn(context: *mut c_void, request: Input, time_name: Input, failure: *mut Buffer);
+
+/// `mrti_release`
+pub type Release = unsafe extern "C" fn(context: *mut c_void);
+
+/// Where the callbacks of a connection go. Dropping it releases the context.
+struct Sink {
+    deliver: Option<Deliver>,
+    release: Option<Release>,
+    context: *mut c_void,
+}
+
+// SAFETY: the caller of `mrti_connect` promises functions and a context that any thread may use.
+unsafe impl Send for Sink {}
+// SAFETY: as above; the client delivers one callback at a time.
+unsafe impl Sync for Sink {}
+
+impl Sink {
+    fn deliver(&self, request: &[u8], time: Option<&str>) -> Option<String> {
+        let deliver = self.deliver?;
+        let mut failure = Buffer { data: std::ptr::null_mut(), length: 0, capacity: 0 };
+        // SAFETY: the context is not released before `self` is dropped; the octets and the buffer outlive
+        // the call.
+        unsafe {
+            deliver(
+                self.context,
+                Input::lend(Some(request)),
+                Input::lend(time.map(str::as_bytes)),
+                &raw mut failure,
+            );
+        }
+        if failure.data.is_null() {
+            return None;
+        }
+        // SAFETY: filled by `mrti_buffer_set`, so valid for its length until `clear`.
+        let text = unsafe { std::slice::from_raw_parts(failure.data, failure.length) };
+        let text = String::from_utf8_lossy(text).into_owned();
+        failure.clear();
+        Some(text)
+    }
+}
+
+impl Drop for Sink {
+    fn drop(&mut self) {
+        if let Some(release) = self.release {
+            // SAFETY: called once, when nothing can deliver any more.
+            unsafe { release(self.context) };
+        }
+    }
+}
+
+fn configuration(bytes: Option<&[u8]>) -> RtiResult<Option<RtiConfiguration>> {
+    let Some(bytes) = bytes else { return Ok(None) };
+    let wire: proto::RtiConfiguration = decode(bytes, "RTI configuration")?;
+    Ok(Some(
+        RtiConfiguration::new()
+            .with_configuration_name(wire.configuration_name)
+            .with_rti_address(wire.rti_address)
+            .with_additional_settings(wire.additional_settings),
+    ))
+}
+
+fn credentials(bytes: Option<&[u8]>) -> RtiResult<Option<Credentials>> {
+    let Some(bytes) = bytes else { return Ok(None) };
+    let wire: proto::Credentials = decode(bytes, "credentials")?;
+    Ok(Some(Credentials::new(wire.r#type, wire.data)))
+}
+
+/// `mrti_connect`
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mrti_connect(
+    ambassador: i64,
+    callback_model: i32,
+    deliver: Option<Deliver>,
+    release: Option<Release>,
+    context: *mut c_void,
+    configuration: Input,
+    credentials: Input,
+    result: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // Before anything can fail: the context is released in every case.
+    let sink = Sink { deliver, release, context };
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, move || {
+            let sink = sink;
+            let ambassador = AMBASSADORS.get(ambassador)?;
+            if sink.deliver.is_none() {
+                return Err(RtiError::internal("the receiver of the callbacks is missing"));
+            }
+            let model = match callback_model {
+                0 => CallbackModel::Immediate,
+                1 => CallbackModel::Evoked,
+                other => {
+                    return Err(RtiError::new(
+                        ExceptionKind::UnsupportedCallbackModel,
+                        format!("unknown callback model {other}"),
+                    ));
+                }
+            };
+            let configuration = self::configuration(configuration.optional())?;
+            let credentials = self::credentials(credentials.optional())?;
+            let connected = ambassador.connect(
+                model,
+                move |request, time| sink.deliver(request, time),
+                configuration.as_ref(),
+                credentials.as_ref(),
+            )?;
+            let wire = proto::ConfigurationResult {
+                configuration_used: connected.configuration_used,
+                address_used: connected.address_used,
+                additional_settings_result_code: connected.additional_settings_result_code.to_i32(),
+                message: connected.message,
+            };
+            fill(result, wire.encode_to_vec());
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_disconnect`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_disconnect(ambassador: i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe { guard(failure, || AMBASSADORS.get(ambassador)?.disconnect()) }
+}
+
+/// `mrti_close`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_close(ambassador: i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            AMBASSADORS.get(ambassador)?.close();
+            Ok(())
+        })
+    }
+}
+
+/// The module designator of the client for one of the Federate Protocol (12.13.3.3 a).
+fn fom_module(wire: proto::FomModule) -> RtiResult<FomModule> {
+    use proto::fom_module::FomModule as Wire;
+    match wire.fom_module {
+        Some(Wire::File(file)) => Ok(FomModule::content(file.name, file.content)),
+        Some(Wire::CompressedModule(archive)) => Ok(FomModule::compressed(archive)),
+        Some(Wire::Url(url)) => Ok(FomModule::url(url)),
+        None => Err(RtiError::internal("FOM module without a known alternative")),
+    }
+}
+
+/// `mrti_join`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_join(
+    ambassador: i64,
+    federate_name: Input,
+    federate_type: Input,
+    federation_name: Input,
+    modules: Input,
+    result: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let ambassador = AMBASSADORS.get(ambassador)?;
+            let federate_name = optional_text(federate_name.optional(), "the federate name")?;
+            let federate_type = text(federate_type.optional(), "the federate type")?;
+            let federation_name = text(federation_name.optional(), "the federation execution name")?;
+            let modules = match modules.optional() {
+                Some(bytes) => {
+                    let wire: proto::FomModuleSet = decode(bytes, "set of FOM modules")?;
+                    Some(wire.fom_module.into_iter().map(fom_module).collect::<RtiResult<Vec<_>>>()?)
+                }
+                None => None,
+            };
+            let joined =
+                ambassador.join(federate_name, federate_type, federation_name, modules.as_deref())?;
+            let wire = proto::JoinResult {
+                federate_handle: Some(proto::FederateHandle { data: joined.federate_handle.encode() }),
+                logical_time_implementation_name: joined.logical_time_implementation_name,
+            };
+            fill(result, wire.encode_to_vec());
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_resign`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_resign(ambassador: i64, action: i32, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let action = ResignAction::try_from(action)?;
+            AMBASSADORS.get(ambassador)?.resign(action)
+        })
+    }
+}
+
+/// `mrti_evoke_callback`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_evoke_callback(
+    ambassador: i64,
+    minimum: f64,
+    more: *mut i32,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            put(more, i32::from(AMBASSADORS.get(ambassador)?.evoke(seconds(minimum), None)?));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_evoke_multiple_callbacks`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_evoke_multiple_callbacks(
+    ambassador: i64,
+    minimum: f64,
+    maximum: f64,
+    more: *mut i32,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let pending = AMBASSADORS.get(ambassador)?.evoke(seconds(minimum), Some(seconds(maximum)))?;
+            put(more, i32::from(pending));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_enable_callbacks`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_enable_callbacks(ambassador: i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe { guard(failure, || AMBASSADORS.get(ambassador)?.enable_callbacks()) }
+}
+
+/// `mrti_disable_callbacks`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_disable_callbacks(ambassador: i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe { guard(failure, || AMBASSADORS.get(ambassador)?.disable_callbacks()) }
+}
+
+/// `mrti_state`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_state(ambassador: i64, state: *mut i32, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            put(state, AMBASSADORS.get(ambassador)?.state());
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_within_callback`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_within_callback(
+    ambassador: i64,
+    within: *mut i32,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            put(within, i32::from(AMBASSADORS.get(ambassador)?.within_callback()));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_call`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_call(
+    ambassador: i64,
+    request: Input,
+    response: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let ambassador = AMBASSADORS.get(ambassador)?;
+            let request = decode(required(request.optional(), "the call request")?, "call request")?;
+            fill(response, ambassador.call(request)?.encode_to_vec());
+            Ok(())
+        })
+    }
+}
+
+// ---- Embedded RTIs ----
+
+/// `mrti_embedded_new`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_new(
+    password: Input,
+    tick_period: f64,
+    embedded: *mut i64,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let config = match optional_text(password.optional(), "the password")? {
+                Some(password) => RtiConfig::with_password(password),
+                None => RtiConfig::default(),
+            };
+            let rti = if tick_period.is_nan() || tick_period <= 0.0 {
+                EmbeddedRti::new(config)
+            } else {
+                EmbeddedRti::with_tick_period(config, seconds(tick_period))
+            };
+            put(embedded, EMBEDDED.insert(rti));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_embedded_shared`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_shared(embedded: *mut i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            put(embedded, shared());
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_embedded_free`
+#[unsafe(no_mangle)]
+pub extern "C" fn mrti_embedded_free(embedded: i64) {
+    // The process-wide RTI stays: federates reach it by its address at any time.
+    quietly(|| {
+        if !is_shared(embedded) {
+            drop(EMBEDDED.remove(embedded));
+        }
+    });
+}
+
+/// `mrti_embedded_register`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_register(embedded: i64, scheme: Input, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            EMBEDDED.get(embedded)?.register(text(scheme.optional(), "the address scheme")?);
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_embedded_unregister`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_unregister(
+    embedded: i64,
+    scheme: Input,
+    removed: *mut i32,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let scheme = text(scheme.optional(), "the address scheme")?;
+            put(removed, i32::from(EMBEDDED.get(embedded)?.unregister(scheme)));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_embedded_set_fom_url_policy`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_set_fom_url_policy(
+    embedded: i64,
+    kind: i32,
+    directory: Input,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let rti = EMBEDDED.get(embedded)?;
+            rti.set_fom_url_policy(match kind {
+                0 => FomUrlPolicy::unrestricted(),
+                1 => FomUrlPolicy::refused(),
+                2 => {
+                    let directory = text(directory.optional(), "the directory of the FOM modules")?;
+                    FomUrlPolicy::directory(directory)
+                        .map_err(|error| RtiError::internal(format!("{directory}: {error}")))?
+                }
+                other => return Err(RtiError::internal(format!("unknown FOM URL policy {other}"))),
+            });
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_embedded_fom_url_policy`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_fom_url_policy(
+    embedded: i64,
+    kind: *mut i32,
+    directory: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let reader = EMBEDDED.get(embedded)?.fom_url_reader();
+            let policy = reader.policy();
+            match policy.directory_path() {
+                Some(path) => {
+                    put(kind, 2);
+                    fill(directory, dunce::simplified(path).display().to_string().into_bytes());
+                }
+                None => put(kind, i32::from(policy.is_refused())),
+            }
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_embedded_set_fom_url_timeout`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_set_fom_url_timeout(
+    embedded: i64,
+    timeout: f64,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let rti = EMBEDDED.get(embedded)?;
+            rti.set_fom_url_reader(rti.fom_url_reader().with_timeout(seconds(timeout)));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_embedded_fom_url_timeout`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_embedded_fom_url_timeout(
+    embedded: i64,
+    timeout: *mut f64,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            put(timeout, EMBEDDED.get(embedded)?.fom_url_reader().timeout().as_secs_f64());
+            Ok(())
+        })
+    }
+}
+
+// ---- For the tests of the C++ side: an RTI ambassador on a scripted link ----
+
+/// `mrti_mock_new`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_new(ambassador: *mut i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            put(ambassador, AMBASSADORS.insert(Ambassador::new(Source::Mock(MockLink::new()))));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_mock_push_reply`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_push_reply(
+    ambassador: i64,
+    call_response: Input,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let bytes = required(call_response.optional(), "the call response")?;
+            AMBASSADORS.get(ambassador)?.mock()?.push_raw_reply(decode(bytes, "call response")?);
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_mock_push_exception`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_push_exception(
+    ambassador: i64,
+    name: Input,
+    details: Input,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let name = text(name.optional(), "the exception name")?;
+            let details = text(details.optional(), "the details")?;
+            AMBASSADORS.get(ambassador)?.mock()?.push_exception(name, details);
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_mock_push_callback`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_push_callback(
+    ambassador: i64,
+    callback_request: Input,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let bytes = required(callback_request.optional(), "the callback request")?;
+            AMBASSADORS.get(ambassador)?.mock()?.push_raw_callback(decode(bytes, "callback request")?);
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_mock_lose_connection`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_lose_connection(
+    ambassador: i64,
+    fault: Input,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let fault = text(fault.optional(), "the fault description")?;
+            AMBASSADORS.get(ambassador)?.mock()?.lose_connection(fault);
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_mock_take_requests`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_take_requests(
+    ambassador: i64,
+    requests: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let taken = AMBASSADORS.get(ambassador)?.mock()?.take_requests();
+            let messages = taken
+                .into_iter()
+                .map(|request| proto::CallRequest { call_request: Some(request) }.encode_to_vec());
+            fill(requests, framed(messages));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_mock_callback_responses`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_callback_responses(
+    ambassador: i64,
+    responses: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let received = AMBASSADORS.get(ambassador)?.mock()?.callback_responses();
+            let messages = received.into_iter().map(|(_, response)| {
+                proto::CallbackResponse { callback_response: Some(response) }.encode_to_vec()
+            });
+            fill(responses, framed(messages));
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_live_ambassadors`
+#[unsafe(no_mangle)]
+pub extern "C" fn mrti_live_ambassadors() -> i64 {
+    count(AMBASSADORS.len())
+}
+
+/// `mrti_live_embedded`
+#[unsafe(no_mangle)]
+pub extern "C" fn mrti_live_embedded() -> i64 {
+    count(EMBEDDED.len())
+}

@@ -1,0 +1,12 @@
+/build*/
+/native/target/
+/tools/rust-vectors/target/
+/.cargo/
+/native/.cargo/
+/.idea/
+/.vscode/
+/.cache/
+compile_commands.json
+CMakeUserPresets.json
+.DS_Store
+*.swp

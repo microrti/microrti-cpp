@@ -1,0 +1,19 @@
+//! The core of MicroRTI for C++: the MicroRTI federate client and its embedded RTI behind the C interface
+//! of `include/microrti_core.h`.
+//!
+//! What crosses the boundary is a number, a UTF-8 string or a serialized Federate Protocol message (Annex D
+//! of IEEE Std 1516.1-2025).
+//!
+//! * The RTI ambassador of the Rust client keeps the state of the connection: Connect, Disconnect, Join and
+//!   Resign Federation Execution, Evoke Callback, Evoke Multiple Callbacks, Enable and Disable Callbacks go
+//!   through its typed methods ([`ambassador`]).
+//! * Every other service is a `CallRequest` the C++ side has encoded: it goes through the raw call of the
+//!   ambassador, which handles the connection as for a typed service.
+//! * Callbacks reach the C++ side as the `CallbackRequest` messages the RTI sent, not decoded.
+//! * An ambassador or an embedded RTI is a number of a [`registry`], never an address.
+//! * [`ffi`] is the only file with `unsafe` code: it turns the pointers of a call into slices and back.
+
+mod ambassador;
+mod embedded;
+pub mod ffi;
+mod registry;
