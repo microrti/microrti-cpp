@@ -307,7 +307,8 @@ namespace microrti
          }
          std::lock_guard<std::mutex> const joining(_joining);
          if (!isJoined()) {
-            setTimeName(std::wstring());
+            std::lock_guard<std::mutex> const lock(_mutex);
+            _timeName.clear();
          }
          std::string const name = federateName == nullptr ? std::string() : toUtf8(*federateName);
          CoreBuffer result;
@@ -345,7 +346,10 @@ namespace microrti
             mrti_resign(_id, numberOf(NO_ACTION), ignored.out());
             throw CouldNotCreateLogicalTimeFactory(reason);
          }
-         setTimeName(implementation);
+         {
+            std::lock_guard<std::mutex> const lock(_mutex);
+            _timeName = implementation;
+         }
          return federate;
       }
 
@@ -510,54 +514,67 @@ namespace microrti
          return name;
       }
 
-      void Ambassador::setTimeName(std::wstring const& name)
+      // Before a time is sent: the RTI would refuse the service for the same reason, which has precedence over what
+      // it may say of the time (1.6). After an answer: the federate resigned on another thread.
+      std::wstring Ambassador::timeNameOfMember() const
       {
-         std::lock_guard<std::mutex> const lock(_mutex);
-         _timeName = name;
+         requireJoined();
+         std::wstring const name = timeName();
+         if (name.empty()) {
+            throw FederateNotExecutionMember(L"the federate resigned, or its Join failed, on another thread");
+         }
+         return name;
       }
 
-      // The octets of a time of another implementation may well be those of a time of this one, which the RTI
-      // cannot see. An implementation of the federation's own (4.1.5) may name its classes as it likes: only the
-      // two of the standard are known not to be its.
-      bool Ambassador::isOfTheFederation(std::wstring const& implementationName) const
+      namespace
       {
-         std::wstring const joined = timeName();
-         if (joined.empty() || joined == implementationName) {
-            return true;
+         // The octets of a time of another implementation may well be those of a time of this one, which the RTI
+         // cannot see. An implementation of the federation's own (4.1.5) may name its classes as it likes: only
+         // the two of the standard are known not to be its.
+         bool isOf(std::wstring const& federation, std::wstring const& implementationName)
+         {
+            if (federation == implementationName) {
+               return true;
+            }
+            bool const standard = federation == INTEGER64_TIME || federation == FLOAT64_TIME;
+            return !standard && implementationName != INTEGER64_TIME && implementationName != FLOAT64_TIME;
          }
-         bool const standard = joined == INTEGER64_TIME || joined == FLOAT64_TIME;
-         return !standard && implementationName != INTEGER64_TIME && implementationName != FLOAT64_TIME;
+      }
+
+      void Ambassador::requireTimeOfTheFederation(std::wstring const& implementationName) const
+      {
+         std::wstring const name = timeNameOfMember();
+         if (!isOf(name, implementationName)) {
+            refuseTime(implementationName, name);
+         }
       }
 
       void Ambassador::writeTime(Writer& request, int field, LogicalTime const& time) const
       {
          VariableLengthData const octets =
-            isOfTheFederation(time.implementationName()) ? encodedOrNothing(time) : VariableLengthData();
+            isOf(timeNameOfMember(), time.implementationName()) ? encodedOrNothing(time) : VariableLengthData();
          writeData(request, field, octetsOf(octets));
       }
 
       void Ambassador::writeTime(Writer& request, int field, LogicalTimeInterval const& interval) const
       {
          VariableLengthData const octets =
-            isOfTheFederation(interval.implementationName()) ? encodedOrNothing(interval) : VariableLengthData();
+            isOf(timeNameOfMember(), interval.implementationName()) ? encodedOrNothing(interval)
+                                                                     : VariableLengthData();
          writeData(request, field, octetsOf(octets));
       }
 
       void Ambassador::readTimeInto(Response const& response, LogicalTime& time) const
       {
          Octets const octets = response.read([](Reader r) { return readData(resultMessage(r)); });
-         if (!isOfTheFederation(time.implementationName())) {
-            refuseTime(time.implementationName(), timeName());
-         }
+         requireTimeOfTheFederation(time.implementationName());
          decodeInto(time, octets, L"a logical time");
       }
 
       void Ambassador::readTimeInto(Response const& response, LogicalTimeInterval& interval) const
       {
          Octets const octets = response.read([](Reader r) { return readData(resultMessage(r)); });
-         if (!isOfTheFederation(interval.implementationName())) {
-            refuseTime(interval.implementationName(), timeName());
-         }
+         requireTimeOfTheFederation(interval.implementationName());
          decodeInto(interval, octets, L"an interval");
       }
 
@@ -567,21 +584,14 @@ namespace microrti
          if (!response.read([&octets](Reader r) { return readTimeQuery(resultMessage(r), octets); })) {
             return false;
          }
-         if (!isOfTheFederation(time.implementationName())) {
-            refuseTime(time.implementationName(), timeName());
-         }
+         requireTimeOfTheFederation(time.implementationName());
          decodeInto(time, octets, L"a logical time");
          return true;
       }
 
       std::unique_ptr<LogicalTimeFactory> Ambassador::getTimeFactory() const
       {
-         requireJoined();
-         std::wstring const name = timeName();
-         if (name.empty()) {
-            // Without a name the library of logical times would give its default.
-            throw FederateNotExecutionMember(L"the federate resigned, or its Join failed, on another thread");
-         }
+         std::wstring const name = timeNameOfMember();
          std::unique_ptr<LogicalTimeFactory> factory(LogicalTimeFactoryFactory::makeLogicalTimeFactory(name));
          if (!factory) {
             // Join found one.
