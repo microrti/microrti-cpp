@@ -1,6 +1,8 @@
 # test_core_parts: the parts of the library behind the API, and the API on a link where the test plays the RTI.
 microrti_add_part_test(test_core_parts PARTS foundation time core SOURCES
+   callbacks_test.cpp
    codec_test.cpp
+   connection_test.cpp
    handles_test.cpp
    mock.cpp
    samples.cpp
