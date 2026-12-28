@@ -154,3 +154,16 @@ TEST_CASE("a record appended to itself is copied first")
    element.appendElement(element);
    CHECK(hex(element.encode()) == "01 01");
 }
+
+TEST_CASE("a record of the caller is placed by the fields it was given since")
+{
+   HLAfixedRecord inner = record(octet(1));
+   HLAfixedRecord around = record(octet(0));
+   around.appendElementPointer(&inner);
+   CHECK(hex(around.encode()) == "00 01");
+   inner.appendElement(int32(2));
+   inner.appendElement(octet(3));
+   CHECK(hex(around.encode()) == "00 00 00 00 01 00 00 00 00 00 00 02 03");
+   CHECK(around.getOctetBoundary() == 4);
+   CHECK(around.getEncodedLength() == 13);
+}

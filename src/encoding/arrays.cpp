@@ -136,7 +136,8 @@ namespace microrti
                for (std::size_t i = 0; i < count; ++i) {
                   if (i == _slots.size()) {
                      _slots.push_back(_prototype);
-                  } else if (_slots[i].owned() && united(_slots[i].layout(), known) != _slots[i].layout()) {
+                  } else if (_slots[i].owned() && !_slots[i].says(known)
+                             && united(_slots[i].layout(), known) != _slots[i].layout()) {
                      // Such as the T() of a fixed array nothing was set in: it could not take the value.
                      _slots[i] = Slot(_prototype);
                   }
@@ -189,9 +190,11 @@ namespace microrti
             {
                LayoutPtr all = _prototype.layout();
                for (std::size_t i = 0; i < _slots.size(); ++i) {
-                  all = united(all, _slots[i].layout());
-                  if (all == nullptr) {
-                     return Layout::contradiction(i);
+                  if (!_slots[i].says(all)) {
+                     all = united(all, _slots[i].layout());
+                     if (all == nullptr) {
+                        return Layout::contradiction(i);
+                     }
                   }
                }
                return all;
