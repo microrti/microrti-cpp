@@ -62,8 +62,8 @@ namespace microrti
       {
          refuse(L"the octet boundary of " + what + L" is not known: an HLAvariantRecord there has no variants, "
                 L"as in the prototype T() of an array template; give it an element that has every variant of its "
-                L"datatype, or make the array from one, with HLAvariableArray(prototype) or HLAfixedArray(prototype, "
-                L"length)");
+                L"datatype, or make the array from one: HLAvariableArray(prototype) or "
+                L"HLAfixedArray(prototype, length)");
       }
    }
 }

@@ -84,9 +84,10 @@ namespace
       CHECK(refusedForItsPrototype([&] { choice.encode(); }));
       CHECK(refusedForItsPrototype([&] { choice.getEncodedLength(); }));
       CHECK(refusedForItsPrototype([&] { choice.decode(data("02 05")); }));
-      // Without a variant there is no padding.
+      // Without a variant there is no padding, but the place of the record is not known either.
       choice.setDiscriminant(octet(3));
       CHECK(hex(choice.encode()) == "03");
+      CHECK(refusedForItsPrototype([&] { record(octet(7), choice).encode(); }));
    }
 }
 
@@ -186,6 +187,7 @@ TEST_CASE("an array of variant records nothing has described")
    checkNotPlaced(array);
    checkNotPlaced(HLAfixedArrayT<Variant>(0));
    checkNotPlaced(record(array));
+   checkNotPlaced(record(array, octet(0)));
    checkNotPlaced(HLAvariableArray(HLAvariantRecord{octet(0)}));
 
    // An extendable alternative begins at a multiple of 8, and states its length.
@@ -214,6 +216,11 @@ TEST_CASE("a variant record without variants has no place in a record")
    array.addElement(wide<Variant>(2)).addElement(declaredOnly());
    CHECK(hex(array.encode()) == COUNT_2 + TWO + PADDING_7 + "03");
    CHECK(array.getEncodedLength() == 25);
+   // Also when it is of the caller, and decoded where it is.
+   Variant lent = declaredOnly();
+   array.setElementPointer(1, &lent);
+   array.decode(data(COUNT_2 + TWO + PADDING_7 + "03"));
+   CHECK(hex(array.encode()) == COUNT_2 + TWO + PADDING_7 + "03");
 }
 
 TEST_CASE("an array of extendable records nothing has described passes them on")
@@ -232,6 +239,23 @@ TEST_CASE("an array of extendable records nothing has described passes them on")
    array.decode(data(received));
    CHECK(as<HLAfloat64BE>(array.get(0).getVariant()).get() == 1.0);
    CHECK(as<HLAoctet>(array.get(1).getVariant()).get() == static_cast<Octet>(0xAA));
+   // The array knows them also without the element.
+   HLAvariableArrayT<Extendable> taught;
+   taught.addElement(wide<Extendable>(2)).set(0, Extendable());
+   taught.decode(data(received));
+   CHECK(as<HLAfloat64BE>(taught.get(0).getVariant()).get() == 1.0);
+}
+
+TEST_CASE("an element that says less than the prototype does not replace it")
+{
+   // The extendable record has no variants, the other has.
+   HLAvariableArray array(record(Extendable(), wide<Variant>(1)));
+   array.addElement(record(Extendable(), Variant()));
+   array.decode(data("00 00 00 00"));
+   CHECK(array.getOctetBoundary() == 8);
+   std::string const one = "00 00 00 01 00 00 00 00 05 00 00 00 00 00 00 00 " + ONE;
+   array.decode(data(one));
+   CHECK(hex(array.encode()) == one);
 }
 
 TEST_CASE("an element of the caller that gets its variants after it was added")
@@ -254,6 +278,22 @@ TEST_CASE("an element of the caller that gets its variants after it was added")
       each->decode(data(COUNT_2 + ONE + " " + TWO));
       CHECK(hex(each->encode()) == COUNT_2 + ONE + " " + TWO);
    }
+}
+
+TEST_CASE("an element taken as the prototype holds arrays that only their elements describe")
+{
+   Variant lent;
+   Variants variable;
+   variable.addElementPointer(&lent);
+   HLAfixedArrayT<Variant> fixed(1);
+   fixed.setElementPointer(0, &lent);
+   lent.addVariant(octet(1), float64(1.0)).addVariant(octet(2), octet(0xAA));
+   HLAvariableArray array(record(Variants(), HLAfixedArrayT<Variant>(1)));
+   array.addElement(record(variable, fixed));
+   std::string const element = "00 00 00 01 00 00 00 00 " + ONE + " " + ONE;
+   std::string const received = COUNT_2 + element + " " + element;
+   array.decode(data(received));
+   CHECK(hex(array.encode()) == received);
 }
 
 TEST_CASE("an element of the caller that gets another octet boundary after it was added")
