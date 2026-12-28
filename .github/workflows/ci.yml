@@ -246,8 +246,10 @@ jobs:
           CC: ${{ matrix.c }}
           CXX: ${{ matrix.cxx }}
           TSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/thread-sanitizer.txt
+        # The warnings are errors in the jobs above: with a sanitizer GCC also warns of code that is right, as it
+        # says of its option -fsanitize.
         run: |
-          cmake -S . -B build -DMICRORTI_WERROR=ON "-DMICRORTI_CORE_LIBRARY=${CORE-}" \
+          cmake -S . -B build "-DMICRORTI_CORE_LIBRARY=${CORE-}" \
             "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_C_FLAGS=$FLAGS"
           cmake --build build
           ctest --test-dir build --output-on-failure --parallel 2

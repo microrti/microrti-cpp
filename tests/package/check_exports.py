@@ -96,6 +96,8 @@ class Headers:
         self.unmarked = []  # declared, not defined, and not marked for export
         headers = sorted(h.relative_to(include).as_posix() for h in include.rglob("*.h"))
         source = "".join('#include "%s"\n' % h for h in headers)
+        # The C++ library of Microsoft refuses a Clang older than itself; to read declarations any will do.
+        source = "#define _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH\n" + source
         for space in NAMESPACES:
             text = subprocess.run(
                 [clang, "-x", "c++", "-std=c++14", "-fsyntax-only", "-w", "-I", str(include), "-DBUILDING_RTI",
