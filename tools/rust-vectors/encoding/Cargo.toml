@@ -1,0 +1,22 @@
+# Prints the cross vectors of the encoding helpers: values encoded by the Rust crates of MicroRTI, to which
+# the C++ elements are compared octet for octet (tests/encoding/rust_vectors_test.cpp). Not part of the build
+# of the library. It needs a Rust toolchain and the crates of crates.io named below. To make the file again,
+# from the root of the repository:
+#
+#   cargo run --locked --quiet --manifest-path tools/rust-vectors/encoding/Cargo.toml \
+#     > tests/encoding/rust-vectors.txt
+#
+# For another version of the crates: change the two versions below and CRATE_VERSION in src/main.rs, run
+# `cargo update` in this directory, and commit Cargo.lock with the new vectors.
+[package]
+name = "rust-vectors"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+microrti-core = "=0.8.1"
+microrti-encoding = "=0.8.1"
+
+# A package of its own: not a member of a workspace above it.
+[workspace]

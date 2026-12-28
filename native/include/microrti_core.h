@@ -11,6 +11,52 @@
  * Every function that returns int32_t returns MRTI_OK, or MRTI_FAILED with the failure in its last
  * argument: the name of a standard exception, a line feed, the details. A panic of the core is such a
  * failure (RTIinternalError). No C++ exception may leave a function given to the core.
+ *
+ * Threads
+ *
+ * Any thread may call any function, several at a time, also on one ambassador. An ambassador delivers one
+ * callback at a time, in both callback models. The thread that delivers it may call every function, on this
+ * ambassador too; the six services 12.8 forbids there (mrti_connect, mrti_disconnect, mrti_join, mrti_resign
+ * and the two evoke functions) fail with CallNotAllowedFromWithinCallback.
+ *
+ * The end of a connection, and of the context given to mrti_connect
+ *
+ * mrti_disconnect when it succeeds, mrti_close and mrti_ambassador_free end the connection:
+ *
+ * - Called by a thread that is not delivering a callback of this ambassador, they wait for the callback in
+ *   progress. When they return, no callback is in progress, none will begin, and the release function has
+ *   returned: whatever the callbacks use may be destroyed. The caller must not hold a lock the callback in
+ *   progress waits for.
+ * - Called by the callback itself (mrti_close and mrti_ambassador_free), they return at once. The connection
+ *   is over and no other callback will begin, but the context is still in use: the release function is
+ *   called by the same thread once this callback has returned (with MRTI_EVOKED, before the evoke function
+ *   returns).
+ * - A mrti_connect in progress on another thread is neither interrupted nor waited for. If the ambassador
+ *   is freed meanwhile, it fails, whatever the RTI answered, and releases its context as it does then. Do
+ *   not call mrti_disconnect or mrti_close at that moment: the new connection might get no callbacks.
+ *
+ * Another thread inside a function of an ambassador that is closed or freed is not in danger: a service
+ * fails with NotConnected, an evoke function returns.
+ *
+ * A mrti_connect that fails releases its context before it returns. A connection that is lost keeps its
+ * context, to deliver Connection Lost, until the next mrti_connect that succeeds or one of the three
+ * functions above. The release function must not call a function that takes an ambassador: the core may be
+ * holding a lock of that ambassador.
+ *
+ * The end of the process
+ *
+ * Nothing has to be released before the process ends: `exit` neither blocks nor crashes in the core. But
+ * the callbacks of the MRTI_IMMEDIATE model go on while `exit` destroys the static objects of the program:
+ * end the connection before what its callbacks use is destroyed. The destructor of a static object may do
+ * so, and may call every function. Once `exit` has destroyed the thread-local data of its thread, another
+ * thread does the work while the caller waits, and delivers the callbacks it evokes.
+ *
+ * If a callback calls `exit`, that callback never returns and nothing can wait for it: on its thread
+ * mrti_ambassador_free then returns at once, the functions that can fail do so with
+ * CallNotAllowedFromWithinCallback, and the release function may never be called.
+ *
+ * The library that holds the core must stay loaded until the process ends: the core has threads of its own.
+ * macOS never unloads it; link it with `-z nodelete` on Linux, and do not call FreeLibrary on Windows.
  */
 #ifndef MICRORTI_CORE_H
 #define MICRORTI_CORE_H
@@ -50,7 +96,7 @@ typedef struct mrti_buffer {
 typedef void (*mrti_deliver)(void* context, mrti_bytes request, mrti_bytes time_name, mrti_buffer* failure);
 
 /* Called exactly once per context given to mrti_connect, also when it fails, when the core will not use
- * the context any more. */
+ * the context any more: see "The end of a connection" above. May be null. */
 typedef void (*mrti_release)(void* context);
 
 /* Callback models of mrti_connect: the numbers of the enumeration CallbackModel of the C++ API. */
@@ -68,26 +114,30 @@ int32_t mrti_hla_version(mrti_buffer* version, mrti_buffer* failure);
 /* ---- RTI ambassadors ---- */
 int32_t mrti_ambassador_new(int64_t* ambassador, mrti_buffer* failure);
 int32_t mrti_ambassador_new_embedded(int64_t embedded, int64_t* ambassador, mrti_buffer* failure);
-/* Ends the connection, if any, and forgets the number; an unknown number is ignored. */
+/* Ends the connection, if any, like mrti_close, and forgets the number; an unknown number is ignored. */
 void mrti_ambassador_free(int64_t ambassador);
 /* `configuration`: a serialized RtiConfiguration or null. `credentials`: a serialized Credentials or null.
  * `result`: a serialized ConfigurationResult. MRTI_EVOKED: the callbacks are delivered inside the two evoke
- * functions, on the calling thread. MRTI_IMMEDIATE: on a thread of the core, one at a time. */
+ * functions, on the calling thread. MRTI_IMMEDIATE: on a thread of the core, one at a time; the first may
+ * begin before mrti_connect has returned. */
 int32_t mrti_connect(int64_t ambassador, int32_t callback_model, mrti_deliver deliver, mrti_release release,
                      void* context, mrti_bytes configuration, mrti_bytes credentials, mrti_buffer* result,
                      mrti_buffer* failure);
 int32_t mrti_disconnect(int64_t ambassador, mrti_buffer* failure);
-/* Ends the connection without Disconnect, whatever the state of the federate. */
+/* Ends the connection without Disconnect, whatever the state of the federate; the RTI sees it as lost, the
+ * federate ambassador gets no Connection Lost. Does nothing without a connection. */
 int32_t mrti_close(int64_t ambassador, mrti_buffer* failure);
 /* `federate_name` and `modules` (a serialized FomModuleSet) may be null. `result`: a JoinResult. */
 int32_t mrti_join(int64_t ambassador, mrti_bytes federate_name, mrti_bytes federate_type,
                   mrti_bytes federation_name, mrti_bytes modules, mrti_buffer* result, mrti_buffer* failure);
 /* `action`: the number of ResignAction in datatypes.proto. */
 int32_t mrti_resign(int64_t ambassador, int32_t action, mrti_buffer* failure);
-/* `more`: 1 when callbacks are still pending. Times in seconds. */
+/* `more`: 1 when callbacks are still pending. Times in seconds: a negative one, or one that is no number, is
+ * zero; one too long to be represented, infinity too, has no end. */
 int32_t mrti_evoke_callback(int64_t ambassador, double minimum, int32_t* more, mrti_buffer* failure);
 int32_t mrti_evoke_multiple_callbacks(int64_t ambassador, double minimum, double maximum, int32_t* more,
                                       mrti_buffer* failure);
+/* mrti_disable_callbacks waits for the callback in progress on another thread, like mrti_close. */
 int32_t mrti_enable_callbacks(int64_t ambassador, mrti_buffer* failure);
 int32_t mrti_disable_callbacks(int64_t ambassador, mrti_buffer* failure);
 /* 0 not connected, 1 connected, 2 joined to a federation execution. */
@@ -101,9 +151,14 @@ int32_t mrti_call(int64_t ambassador, mrti_bytes request, mrti_buffer* response,
 /* ---- RTIs inside the process ---- */
 /* `password` may be null; `tick_period` in seconds, 0 or less for the default. */
 int32_t mrti_embedded_new(mrti_bytes password, double tick_period, int64_t* embedded, mrti_buffer* failure);
-/* The one every federate of the process reaches with the RTI address `embedded:`; never released. */
+/* The one every federate of the process reaches with the RTI address `embedded:`, unless another one was
+ * registered for that scheme; never released. */
 int32_t mrti_embedded_shared(int64_t* embedded, mrti_buffer* failure);
+/* Forgets the number; an unknown number is ignored. The RTI ends once no ambassador made from it, no
+ * connection and no address scheme uses it: unregister its schemes before, afterwards nobody can. */
 void mrti_embedded_free(int64_t embedded);
+/* Makes the address scheme (in any case) reach this RTI, process-wide, instead of what it reached before.
+ * The form of the scheme is not checked. */
 int32_t mrti_embedded_register(int64_t embedded, mrti_bytes scheme, mrti_buffer* failure);
 /* `removed`: 0 when the scheme did not lead to this RTI. */
 int32_t mrti_embedded_unregister(int64_t embedded, mrti_bytes scheme, int32_t* removed, mrti_buffer* failure);
@@ -119,10 +174,13 @@ int32_t mrti_embedded_set_fom_url_timeout(int64_t embedded, double seconds, mrti
 int32_t mrti_embedded_fom_url_timeout(int64_t embedded, double* seconds, mrti_buffer* failure);
 
 /* ---- For the tests of the C++ side: an ambassador on a scripted link, where the test plays the RTI ---- */
+/* The link serves one connection. A request without a scripted answer gets a plausible one. */
 int32_t mrti_mock_new(int64_t* ambassador, mrti_buffer* failure);
 int32_t mrti_mock_push_reply(int64_t ambassador, mrti_bytes call_response, mrti_buffer* failure);
 int32_t mrti_mock_push_exception(int64_t ambassador, mrti_bytes name, mrti_bytes details,
                                  mrti_buffer* failure);
+/* The next request gets no answer: its call waits for the end of the connection. */
+int32_t mrti_mock_push_no_reply(int64_t ambassador, mrti_buffer* failure);
 int32_t mrti_mock_push_callback(int64_t ambassador, mrti_bytes callback_request, mrti_buffer* failure);
 int32_t mrti_mock_lose_connection(int64_t ambassador, mrti_bytes fault, mrti_buffer* failure);
 /* The requests received since the last time: each a serialized CallRequest after its length on four octets,

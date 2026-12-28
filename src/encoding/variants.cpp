@@ -1,0 +1,162 @@
+// Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+#include "encoding/variants.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace microrti
+{
+   namespace internal
+   {
+      Variants::Variants(DataElement const& prototype)
+         : _discriminant(copyOf(prototype)), _alternatives(), _declared(), _selected(false)
+      {
+      }
+
+      Variants::Variants(Variants const& rhs)
+         : _discriminant(copyOf(*rhs._discriminant)),
+           _alternatives(rhs._alternatives),
+           _declared(rhs._declared),
+           _selected(rhs._selected)
+      {
+      }
+
+      Octets Variants::keyOf(DataElement const& discriminant) const
+      {
+         if (!hasDiscriminantType(discriminant)) {
+            refuse(L"the discriminant does not have the datatype of the discriminants of the record");
+         }
+         Octets key;
+         discriminant.encodeInto(key);
+         return key;
+      }
+
+      DataElement* Variants::find(Octets const& key) const
+      {
+         Alternatives::const_iterator const found = _alternatives.find(key);
+         return found == _alternatives.end() ? nullptr : &found->second.element();
+      }
+
+      bool Variants::knows(Octets const& key) const
+      {
+         return find(key) != nullptr || _declared.count(key) != 0;
+      }
+
+      void Variants::selectKey(Octets const& key)
+      {
+         _discriminant->decodeFrom(key, 0);
+         _selected = true;
+      }
+
+      void Variants::insert(DataElement const& discriminant, Slot alternative)
+      {
+         Octets const key = keyOf(discriminant);
+         if (!_alternatives.insert(std::make_pair(key, std::move(alternative))).second) {
+            refuse(L"the discriminant already has a variant");
+         }
+         selectKey(key);
+      }
+
+      void Variants::add(DataElement const& discriminant, DataElement const& value)
+      {
+         insert(discriminant, Slot(value));
+      }
+
+      void Variants::addPointer(DataElement const& discriminant, DataElement* lent)
+      {
+         insert(discriminant, Slot(lent));
+      }
+
+      void Variants::replace(DataElement const& discriminant, DataElement const& value, DataElement* lent)
+      {
+         Octets const key = keyOf(discriminant);
+         Alternatives::iterator const found = _alternatives.find(key);
+         if (found == _alternatives.end()) {
+            refuse(L"the discriminant has no variant");
+         }
+         if (!found->second.element().isSameTypeAs(value)) {
+            refuse(L"the value does not have the datatype of the variant of the discriminant");
+         }
+         if (lent != nullptr) {
+            found->second.refer(lent);
+         } else {
+            found->second.set(value);
+         }
+         selectKey(key);
+      }
+
+      void Variants::set(DataElement const& discriminant, DataElement const& value)
+      {
+         replace(discriminant, value, nullptr);
+      }
+
+      void Variants::setPointer(DataElement const& discriminant, DataElement* lent)
+      {
+         if (lent == nullptr) {
+            refuse(L"a null pointer to an element");
+         }
+         replace(discriminant, *lent, lent);
+      }
+
+      void Variants::select(DataElement const& discriminant)
+      {
+         Octets const key = keyOf(discriminant);
+         _declared.insert(key);
+         selectKey(key);
+      }
+
+      DataElement* Variants::selected() const
+      {
+         if (!_selected) {
+            refuse(L"no discriminant has been given to the variant record");
+         }
+         return find(keyOf(*_discriminant));
+      }
+
+      DataElement const& Variants::variant() const
+      {
+         DataElement const* const alternative = selected();
+         if (alternative == nullptr) {
+            refuse(L"the discriminant has no variant");
+         }
+         return *alternative;
+      }
+
+      bool Variants::hasVariantType(DataElement const& discriminant, DataElement const& value) const
+      {
+         if (!hasDiscriminantType(discriminant)) {
+            return false;
+         }
+         DataElement const* const alternative = find(keyOf(discriminant));
+         return alternative != nullptr && alternative->isSameTypeAs(value);
+      }
+
+      unsigned int Variants::boundary() const
+      {
+         unsigned int boundary = 1;
+         for (Alternatives::value_type const& alternative : _alternatives) {
+            boundary = std::max(boundary, alternative.second.element().getOctetBoundary());
+         }
+         return boundary;
+      }
+
+      std::size_t Variants::readDiscriminant(Octets const& buffer, std::size_t index, Octets& key) const
+      {
+         std::unique_ptr<DataElement> const received = copyOf(*_discriminant);
+         std::size_t const at = readPart(*received, buffer, index, index);
+         key = keyOf(*received);
+         return at;
+      }
+
+      bool Variants::sameTypes(Variants const& other) const
+      {
+         return hasDiscriminantType(*other._discriminant) && _alternatives.size() == other._alternatives.size()
+            && std::equal(_alternatives.begin(), _alternatives.end(), other._alternatives.begin(),
+                          [](Alternatives::value_type const& left, Alternatives::value_type const& right) {
+                             return left.first == right.first
+                                && left.second.element().isSameTypeAs(right.second.element());
+                          });
+      }
+   }
+}

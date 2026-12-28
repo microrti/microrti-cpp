@@ -9,7 +9,10 @@
 //! * an output pointer is null or valid for a write, and a [`Buffer`] is zero-initialized or was filled by
 //!   this library and not released since;
 //! * the functions and the context given to [`mrti_connect`] may be used from any thread until the release
-//!   function is called.
+//!   function is called, and the release function calls nothing of this library.
+//!
+//! A thread that has called `exit` can no longer use the client itself once its thread-local data is
+//! gone (see [`crate::ending`]): another thread then does the work of the call, while this one waits.
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]
 
@@ -17,6 +20,7 @@ use std::any::Any;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::thread;
 use std::time::Duration;
 
 use microrti_client::embedded::{EmbeddedRti, FomUrlPolicy, RtiConfig};
@@ -30,6 +34,7 @@ use prost::Message;
 
 use crate::ambassador::{AMBASSADORS, Ambassador, Source};
 use crate::embedded::{EMBEDDED, is_shared, shared};
+use crate::ending::{delivering, thread_data_is_gone};
 
 /// `MRTI_ABI_VERSION` of the header this file implements.
 pub const ABI_VERSION: u32 = 1;
@@ -128,12 +133,46 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
     format!("the core of MicroRTI for C++ panicked: {text}")
 }
 
+/// Work another thread does while the one it belongs to waits.
+struct Lent<F>(F);
+
+// SAFETY: only made by `aside`, which returns once the work is over: the pointers in it stay valid that
+// long, and the thread they were lent to does not use them meanwhile.
+unsafe impl<F> Send for Lent<F> {}
+
+impl<F: FnOnce() -> RtiResult<()>> Lent<F> {
+    fn run(self) -> RtiResult<()> {
+        (self.0)()
+    }
+}
+
+/// Runs `body` on another thread and waits for it: this one has lost its thread-local data.
+fn aside(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> {
+    if delivering() {
+        // `exit` was called by a callback, which will never return: what waits for its end would too.
+        return Ok(Err(RtiError::new(
+            ExceptionKind::CallNotAllowedFromWithinCallback,
+            "the process is ending within a callback",
+        )));
+    }
+    let body = Lent(body);
+    thread::scope(|scope| match thread::Builder::new().spawn_scoped(scope, move || body.run()) {
+        Ok(thread) => thread.join(),
+        Err(error) => Ok(Err(RtiError::internal(format!("the process is ending: {error}")))),
+    })
+}
+
+/// Runs the body of a function where the client can run; a panic is the error of the result.
+fn run(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> {
+    if thread_data_is_gone() { aside(body) } else { catch_unwind(AssertUnwindSafe(body)) }
+}
+
 /// Runs the body of a function; an error or a panic becomes the failure of the caller.
 ///
 /// # Safety
 /// See the documentation of the module.
 unsafe fn guard(failure: *mut Buffer, body: impl FnOnce() -> RtiResult<()>) -> i32 {
-    let (name, details) = match catch_unwind(AssertUnwindSafe(body)) {
+    let (name, details) = match run(body) {
         Ok(Ok(())) => return OK,
         Ok(Err(error)) => (error.kind.name().to_owned(), error.message),
         Err(payload) => (ExceptionKind::RTIinternalError.name().to_owned(), panic_text(payload)),
@@ -148,6 +187,20 @@ fn quietly(body: impl FnOnce()) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(body)) {
         std::mem::forget(payload);
     }
+}
+
+/// Stores a new object under a number; without a place for the number, nobody could release it.
+///
+/// # Safety
+/// See the documentation of the module.
+unsafe fn put_number(target: *mut i64, insert: impl FnOnce() -> RtiResult<i64>) -> RtiResult<()> {
+    if target.is_null() {
+        return Err(RtiError::internal("the place for the number is missing"));
+    }
+    let number = insert()?;
+    // SAFETY: promised by the caller of this function.
+    unsafe { put(target, number) };
+    Ok(())
 }
 
 fn required<'a>(value: Option<&'a [u8]>, what: &str) -> RtiResult<&'a [u8]> {
@@ -246,10 +299,7 @@ pub unsafe extern "C" fn mrti_hla_version(version: *mut Buffer, failure: *mut Bu
 pub unsafe extern "C" fn mrti_ambassador_new(ambassador: *mut i64, failure: *mut Buffer) -> i32 {
     // SAFETY: promised by the caller.
     unsafe {
-        guard(failure, || {
-            put(ambassador, AMBASSADORS.insert(Ambassador::new(Source::Global)));
-            Ok(())
-        })
+        guard(failure, || put_number(ambassador, || Ok(AMBASSADORS.insert(Ambassador::new(Source::Global)))))
     }
 }
 
@@ -263,10 +313,10 @@ pub unsafe extern "C" fn mrti_ambassador_new_embedded(
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
-            let rti = EMBEDDED.get(embedded)?;
-            let source = Source::Embedded(EmbeddedRti::clone(&rti));
-            put(ambassador, AMBASSADORS.insert(Ambassador::new(source)));
-            Ok(())
+            put_number(ambassador, || {
+                let source = Source::Embedded(EmbeddedRti::clone(&*EMBEDDED.get(embedded)?));
+                Ok(AMBASSADORS.insert(Ambassador::new(source)))
+            })
         })
     }
 }
@@ -274,8 +324,22 @@ pub unsafe extern "C" fn mrti_ambassador_new_embedded(
 /// `mrti_ambassador_free`
 #[unsafe(no_mangle)]
 pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
-    // Dropping the ambassador ends its connection, like `mrti_close`.
-    quietly(|| drop(AMBASSADORS.remove(ambassador)));
+    let Some(ambassador) = AMBASSADORS.remove(ambassador) else { return };
+    // Close first: another thread inside a function of this ambassador shares it, and dropping it here
+    // would neither end the connection nor wait for the callback in progress.
+    let within = ambassador.delivering_here();
+    let end = move || {
+        ambassador.end();
+        drop(ambassador);
+    };
+    if !thread_data_is_gone() {
+        quietly(end);
+    } else if let Ok(thread) = thread::Builder::new().spawn(end)
+        && !within
+    {
+        // Within a callback that called `exit`, there is no end of it to wait for.
+        let _ = thread.join();
+    }
 }
 
 /// `mrti_deliver`
@@ -300,6 +364,8 @@ unsafe impl Sync for Sink {}
 impl Sink {
     fn deliver(&self, request: &[u8], time: Option<&str>) -> Option<String> {
         let deliver = self.deliver?;
+        // The callback may call `exit`: this thread must have asked before.
+        let _ = thread_data_is_gone();
         let mut failure = Buffer { data: std::ptr::null_mut(), length: 0, capacity: 0 };
         // SAFETY: the context is not released before `self` is dropped; the octets and the buffer outlive
         // the call.
@@ -591,17 +657,18 @@ pub unsafe extern "C" fn mrti_embedded_new(
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
-            let config = match optional_text(password.optional(), "the password")? {
-                Some(password) => RtiConfig::with_password(password),
-                None => RtiConfig::default(),
-            };
-            let rti = if tick_period.is_nan() || tick_period <= 0.0 {
-                EmbeddedRti::new(config)
-            } else {
-                EmbeddedRti::with_tick_period(config, seconds(tick_period))
-            };
-            put(embedded, EMBEDDED.insert(rti));
-            Ok(())
+            put_number(embedded, || {
+                let config = match optional_text(password.optional(), "the password")? {
+                    Some(password) => RtiConfig::with_password(password),
+                    None => RtiConfig::default(),
+                };
+                let rti = if tick_period.is_nan() || tick_period <= 0.0 {
+                    EmbeddedRti::new(config)
+                } else {
+                    EmbeddedRti::with_tick_period(config, seconds(tick_period))
+                };
+                Ok(EMBEDDED.insert(rti))
+            })
         })
     }
 }
@@ -622,11 +689,15 @@ pub unsafe extern "C" fn mrti_embedded_shared(embedded: *mut i64, failure: *mut 
 #[unsafe(no_mangle)]
 pub extern "C" fn mrti_embedded_free(embedded: i64) {
     // The process-wide RTI stays: federates reach it by its address at any time.
-    quietly(|| {
-        if !is_shared(embedded) {
-            drop(EMBEDDED.remove(embedded));
-        }
-    });
+    if is_shared(embedded) {
+        return;
+    }
+    let Some(rti) = EMBEDDED.remove(embedded) else { return };
+    if !thread_data_is_gone() {
+        quietly(|| drop(rti));
+    } else if let Ok(thread) = thread::Builder::new().spawn(move || drop(rti)) {
+        let _ = thread.join();
+    }
 }
 
 /// `mrti_embedded_register`
@@ -752,8 +823,7 @@ pub unsafe extern "C" fn mrti_mock_new(ambassador: *mut i64, failure: *mut Buffe
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
-            put(ambassador, AMBASSADORS.insert(Ambassador::new(Source::Mock(MockLink::new()))));
-            Ok(())
+            put_number(ambassador, || Ok(AMBASSADORS.insert(Ambassador::new(Source::Mock(MockLink::new())))))
         })
     }
 }
@@ -789,6 +859,18 @@ pub unsafe extern "C" fn mrti_mock_push_exception(
             let name = text(name.optional(), "the exception name")?;
             let details = text(details.optional(), "the details")?;
             AMBASSADORS.get(ambassador)?.mock()?.push_exception(name, details);
+            Ok(())
+        })
+    }
+}
+
+/// `mrti_mock_push_no_reply`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_push_no_reply(ambassador: i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            AMBASSADORS.get(ambassador)?.mock()?.push_no_reply();
             Ok(())
         })
     }
