@@ -133,7 +133,8 @@ ambassador->connect(federateAmbassador, HLA_IMMEDIATE, HLAplainTextPassword(L"op
   Multiple Callbacks. With `HLA_IMMEDIATE`, they run on a thread of the ambassador, one per connection. Callbacks of
   one federate never run concurrently, and a callback may invoke any service but the six of 12.8. A federate
   ambassador given to several RTI ambassadors is called by one of them at a time. Whatever a callback throws is
-  reported to the RTI as `FederateInternalError` and does not stop the delivery.
+  reported to the RTI as `FederateInternalError` and does not stop the delivery. It is also one line on the standard
+  error stream, or goes to the function given to `setCallbackFailureHandler` (`<MicroRTI/Ambassador.h>`).
 * **The end of an ambassador.** Its destructor ends the connection, whatever the state of the federate: the RTI
   resigns a federate still joined with its Automatic Resign Directive (4.1.6). It waits for the callback in
   progress, so that the federate ambassador may be destroyed next; within a callback of the ambassador itself it does

@@ -287,6 +287,9 @@ namespace microrti
                return none + L"the logical time library failed: " + error.what();
             } catch (std::exception const& error) {
                return none + L"the logical time library failed: " + fromUtf8(error.what());
+            } catch (...) {
+               // The library may be the federation's own. The join has to be undone whatever it throws.
+               return none + L"the logical time library threw something that is no exception class";
             }
          }
       }

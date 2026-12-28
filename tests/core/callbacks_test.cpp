@@ -17,6 +17,14 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+#include <MicroRTI/Ambassador.h>
 #include <RTI/NullFederateAmbassador.h>
 #include <RTI/RtiConfiguration.h>
 #include <RTI/auth/HLAnoCredentials.h>
@@ -123,6 +131,79 @@ namespace
          std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       return true;
+   }
+
+   // What the library tells about the exceptions of callbacks while this object lives.
+   class Failures
+   {
+   public:
+      Failures()
+      {
+         microrti::setCallbackFailureHandler([this](microrti::CallbackFailure const& failure) {
+            std::lock_guard<std::mutex> const lock(_mutex);
+            _told += toUtf8(failure.callback + L"|" + failure.exception + L"|" + failure.text + L"\n");
+         });
+      }
+      ~Failures()
+      {
+         microrti::setCallbackFailureHandler(microrti::CallbackFailureHandler());
+      }
+      Failures(Failures const&) = delete;
+      Failures& operator=(Failures const&) = delete;
+
+      // A line for each: the callback, the exception and its text.
+      std::string told()
+      {
+         std::lock_guard<std::mutex> const lock(_mutex);
+         return _told;
+      }
+
+   private:
+      std::mutex _mutex;
+      std::string _told;
+   };
+
+   // What a function writes on the standard error stream: less than a pipe holds.
+   std::string writtenBy(std::function<void()> const& function)
+   {
+      int ends[2] = {-1, -1};
+      std::fflush(stderr);
+#ifdef _WIN32
+      REQUIRE(_pipe(ends, 65536, _O_BINARY) == 0);
+      int const kept = _dup(_fileno(stderr));
+      REQUIRE(_dup2(ends[1], _fileno(stderr)) == 0);
+#else
+      REQUIRE(pipe(ends) == 0);
+      int const kept = dup(fileno(stderr));
+      REQUIRE(dup2(ends[1], fileno(stderr)) >= 0);
+#endif
+      function();
+      std::fflush(stderr);
+      std::string written(65536, '\0');
+      // The writing ends are closed before the reading: without a line it finds the end, and does not wait.
+#ifdef _WIN32
+      _dup2(kept, _fileno(stderr));
+      _close(kept);
+      _close(ends[1]);
+      int const size = _read(ends[0], &written[0], static_cast<unsigned int>(written.size()));
+      _close(ends[0]);
+#else
+      dup2(kept, fileno(stderr));
+      close(kept);
+      close(ends[1]);
+      auto const size = read(ends[0], &written[0], written.size());
+      close(ends[0]);
+#endif
+      REQUIRE(size >= 0);
+      written.resize(static_cast<std::size_t>(size));
+      std::string text;
+      for (char const c : written) {
+         // A stream in text mode ends its lines with two characters on Windows.
+         if (c != '\r') {
+            text += c;
+         }
+      }
+      return text;
    }
 
    // The name of the exception a call raises, or "nothing".
@@ -270,6 +351,7 @@ TEST_CASE("a callback knows the logical times of its Join before the Join has re
 
 TEST_CASE("what a callback throws is told to the RTI and stops nothing else")
 {
+   Failures failures;
    Acting federate;
    federate.act = [](std::wstring const& label) {
       if (label == L"internal") {
@@ -309,6 +391,89 @@ TEST_CASE("what a callback throws is told to the RTI and stops nothing else")
    CHECK(responses[3] ==
             "FederateInternalError: the federate ambassador threw something that is no exception class");
    CHECK(responses[4] == "ok");
+   // The federate is told before the RTI has the response.
+   CHECK(failures.told() == "federationSynchronized|FederateInternalError|broken \xC3\xA9\n"
+                            "federationSynchronized|ObjectInstanceNotKnown|which one\n"
+                            "federationSynchronized|std::exception|standard\n"
+                            "federationSynchronized||\n");
+}
+
+TEST_CASE("a callback that cannot be read is told as well")
+{
+   Failures failures;
+   Acting federate;
+   Mock mock;
+   mock.connect(federate);
+   mock.callback("TimeAdvanceGrant", "");
+   mock.rti().evokeCallback(0);
+   CHECK(failures.told() == "timeAdvanceGrant|RTIinternalError|the callback lacks its logical time\n");
+}
+
+TEST_CASE("without a function of the federate, an exception of a callback is one line on the standard error stream")
+{
+   Acting federate;
+   Mock mock;
+   mock.connect(federate);
+   federate.act = [](std::wstring const& label) {
+      if (label == L"api") {
+         throw ObjectInstanceNotKnown(L"which \u00E9");
+      }
+      if (label == L"int") {
+         throw 42;
+      }
+   };
+   auto const written = [&](std::string const& label) {
+      synchronized(mock, label);
+      return writtenBy([&] { mock.rti().evokeCallback(0); });
+   };
+   std::string const line =
+      "MicroRTI: the callback federationSynchronized failed: ObjectInstanceNotKnown: which \xC3\xA9\n";
+   CHECK(written("api") == line);
+   CHECK(written("int") ==
+         "MicroRTI: the callback federationSynchronized failed: it threw something that is no exception class\n");
+   CHECK(written("fine").empty());
+   {
+      Failures const failures;
+      CHECK(written("api").empty());
+   }
+   // An empty function brings the line back.
+   CHECK(written("api") == line);
+   microrti::setCallbackFailureHandler([](microrti::CallbackFailure const&) {});
+   CHECK(written("api").empty());
+   microrti::setCallbackFailureHandler(microrti::CallbackFailureHandler());
+}
+
+TEST_CASE("the function told of the exceptions of callbacks may throw, replace itself and invoke services")
+{
+   Failures const restoring;
+   Acting federate;
+   Mock mock;
+   int calls = 0;
+   std::string name;
+   std::string evoked;
+   federate.act = [](std::wstring const&) { throw std::runtime_error("standard"); };
+   microrti::setCallbackFailureHandler([&](microrti::CallbackFailure const&) {
+      ++calls;
+      mock.reply("GetFederateNameResponse", onTheWire(1, "myself"));
+      name = toUtf8(mock.rti().getFederateName(sample<FederateHandle>(1)));
+      // The callback is still in progress for the RTI (12.8).
+      evoked = raisedBy([&] { mock.rti().evokeCallback(0); });
+      microrti::setCallbackFailureHandler([&](microrti::CallbackFailure const&) {
+         calls += 10;
+         throw 42;
+      });
+      throw std::runtime_error("from the function");
+   });
+   mock.connect(federate);
+   mock.join();
+   for (int i = 0; i < 3; ++i) {
+      synchronized(mock, "label");
+      CHECK_NOTHROW(mock.rti().evokeCallback(0));
+   }
+   CHECK(calls == 21);
+   CHECK(name == "myself");
+   CHECK(evoked == "CallNotAllowedFromWithinCallback");
+   CHECK(mock.callbackResponses() == std::vector<std::string>(3, "FederateInternalError: standard"));
 }
 
 TEST_CASE("the six services 12.8 forbids within a callback, and one it allows")
