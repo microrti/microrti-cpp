@@ -10,6 +10,11 @@
 #include <cstdlib>
 #include <memory>
 
+#ifdef _MSC_VER
+// The destructor of Verdict does not return: it gives the status of the process.
+#pragma warning(disable : 4722)
+#endif
+
 using namespace core;
 
 namespace

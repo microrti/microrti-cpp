@@ -187,7 +187,10 @@ namespace
 
    int run(std::string const& program, std::string const& scenario, std::wstring const& address)
    {
-      std::string command = "\"" + program + "\" " + scenario + " " + std::string(address.begin(), address.end());
+      std::string command = "\"" + program + "\" " + scenario + " ";
+      for (wchar_t const letter : address) {
+         command += static_cast<char>(letter);
+      }
 #ifdef _WIN32
       // The command processor takes the first and the last quote away.
       command = "\"" + command + "\"";
