@@ -56,9 +56,8 @@ namespace microrti
          thread_local InProgress const* InProgress::innermost = nullptr;
 
          // `alternative` becomes the number of the callback as soon as it is known.
-         void deliver(Delivery& delivery, Octets request, Octets timeName, int& alternative)
+         void deliver(Delivery& delivery, Reader reader, Octets timeName, int& alternative)
          {
-            Reader reader(request);
             alternative = reader.next();
             if (alternative == 0) {
                throw WireError("a callback request without a callback");
@@ -127,13 +126,14 @@ namespace microrti
       }
 
       // Whatever the federate throws stops here: the RTI is told, and the next callbacks are delivered (12.12.4).
-      void microrti_deliver_callback(void* context, mrti_bytes request, mrti_bytes timeName, mrti_buffer* failure)
+      void microrti_deliver_callback(void* context, mrti_bytes const* request, std::size_t pieces,
+                                     mrti_bytes timeName, mrti_buffer* failure)
       {
          try {
             int alternative = 0;
             CallbackFailure thrown;
             try {
-               deliver(*static_cast<Delivery*>(context), Octets(request.data, request.length),
+               deliver(*static_cast<Delivery*>(context), Reader(request, pieces),
                        Octets(timeName.data, timeName.length), alternative);
                return;
             } catch (WireError const& error) {

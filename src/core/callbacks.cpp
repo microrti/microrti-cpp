@@ -150,7 +150,7 @@ namespace microrti
                         synchronizationPointLabel = r.text();
                         break;
                      case 2:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      default:
                         r.skip();
@@ -482,7 +482,7 @@ namespace microrti
                         attributeValues = readHandleValueMap<AttributeHandleValueMap>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 4:
                         transportationType = readHandle<TransportationTypeHandle>(r.message());
@@ -523,7 +523,7 @@ namespace microrti
                         attributeValues = readHandleValueMap<AttributeHandleValueMap>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 4:
                         transportationType = readHandle<TransportationTypeHandle>(r.message());
@@ -573,7 +573,7 @@ namespace microrti
                         parameterValues = readHandleValueMap<ParameterHandleValueMap>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 4:
                         transportationType = readHandle<TransportationTypeHandle>(r.message());
@@ -614,7 +614,7 @@ namespace microrti
                         parameterValues = readHandleValueMap<ParameterHandleValueMap>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 4:
                         transportationType = readHandle<TransportationTypeHandle>(r.message());
@@ -666,7 +666,7 @@ namespace microrti
                         parameterValues = readHandleValueMap<ParameterHandleValueMap>(r.message());
                         break;
                      case 4:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 5:
                         transportationType = readHandle<TransportationTypeHandle>(r.message());
@@ -705,7 +705,7 @@ namespace microrti
                         parameterValues = readHandleValueMap<ParameterHandleValueMap>(r.message());
                         break;
                      case 4:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 5:
                         transportationType = readHandle<TransportationTypeHandle>(r.message());
@@ -744,7 +744,7 @@ namespace microrti
                         objectInstance = readHandle<ObjectInstanceHandle>(r.message());
                         break;
                      case 2:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 3:
                         producingFederate = readHandle<FederateHandle>(r.message());
@@ -770,7 +770,7 @@ namespace microrti
                         objectInstance = readHandle<ObjectInstanceHandle>(r.message());
                         break;
                      case 2:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      case 3:
                         producingFederate = readHandle<FederateHandle>(r.message());
@@ -844,7 +844,7 @@ namespace microrti
                         attributes = readHandleSet<AttributeHandleSet>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      default:
                         r.skip();
@@ -1008,7 +1008,7 @@ namespace microrti
                         offeredAttributes = readHandleSet<AttributeHandleSet>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      default:
                         r.skip();
@@ -1030,7 +1030,7 @@ namespace microrti
                         releasedAttributes = readHandleSet<AttributeHandleSet>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      default:
                         r.skip();
@@ -1052,7 +1052,7 @@ namespace microrti
                         securedAttributes = readHandleSet<AttributeHandleSet>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      default:
                         r.skip();
@@ -1075,7 +1075,7 @@ namespace microrti
                         attributes = readHandleSet<AttributeHandleSet>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      default:
                         r.skip();
@@ -1097,7 +1097,7 @@ namespace microrti
                         candidateAttributes = readHandleSet<AttributeHandleSet>(r.message());
                         break;
                      case 3:
-                        userSuppliedTag = makeData(r.octets());
+                        receive(userSuppliedTag, r.octets());
                         break;
                      default:
                         r.skip();

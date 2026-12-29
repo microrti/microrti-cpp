@@ -13,6 +13,7 @@
 //! * An ambassador or an embedded RTI is a number of a [`registry`], never an address.
 //! * Who waits for the callback in progress, and what is done when that would never end, is in [`waiting`].
 //! * What happens when the process ends is in [`ending`] and [`link`].
+//! * Large values cross without a copy, as [`pieces`] of a message.
 //! * [`ffi`] is the only file with `unsafe` code: it turns the pointers of a call into slices and back.
 
 mod ambassador;
@@ -20,5 +21,6 @@ mod embedded;
 mod ending;
 pub mod ffi;
 mod link;
+mod pieces;
 mod registry;
 mod waiting;

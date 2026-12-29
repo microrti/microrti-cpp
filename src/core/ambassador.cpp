@@ -420,7 +420,10 @@ namespace microrti
          CoreBuffer octets;
          {
             CoreBuffer failure;
-            if (mrti_call(_id, lend(request.content()), octets.out(), failure.out()) != MRTI_OK) {
+            std::vector<mrti_bytes> const pieces = request.pieces();
+            mrti_bytes const whole = pieces.empty() ? lend(request.content()) : notGiven();
+            if (mrti_call(_id, pieces.empty() ? &whole : pieces.data(), pieces.empty() ? 1 : pieces.size(),
+                          octets.out(), failure.out()) != MRTI_OK) {
                raise(Failure::of(failure), raised);
             }
          }

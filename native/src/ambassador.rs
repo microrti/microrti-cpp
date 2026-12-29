@@ -7,6 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
+use crate::ending::process_is_ending;
+use crate::link::NetworkLink;
+use crate::registry::Registry;
+use crate::waiting::{Connection, Orders, Wait};
 use microrti_client::embedded::EmbeddedRti;
 use microrti_client::proto::{
     CallRequest, CallResponse, CallbackRequest, DisconnectRequest, call_request, call_response,
@@ -17,13 +22,6 @@ use microrti_client::{
     LinkFactory, RawJoinResult, ResignAction, RtiAmbassador, RtiConfiguration, RtiError, RtiLink, RtiResult,
     global_connectors,
 };
-use prost::Message;
-
-use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
-use crate::ending::process_is_ending;
-use crate::link::NetworkLink;
-use crate::registry::Registry;
-use crate::waiting::{Connection, Orders, Wait};
 
 /// The RTI ambassadors the C++ side holds.
 pub static AMBASSADORS: Registry<Ambassador> = Registry::new("RTI ambassador");
@@ -115,7 +113,7 @@ impl Drop for SetWhenDropped {
     }
 }
 
-impl<F: Fn(&[u8], Option<&str>) -> Option<String>> Receiver<F> {
+impl<F: Fn(&CallbackRequest, Option<&str>) -> Option<String>> Receiver<F> {
     /// `rti` stays for the whole callback, whoever lets go of the ambassador meanwhile: the last owner waits
     /// for the callback in progress, unless it is that callback.
     fn deliver(&self, rti: Option<RtiAmbassador>, request: &CallbackRequest) -> Option<String> {
@@ -130,7 +128,7 @@ impl<F: Fn(&[u8], Option<&str>) -> Option<String>> Receiver<F> {
                 }
             }
         };
-        self.end.0.deliver(|| (self.deliver)(&request.encode_to_vec(), time.as_deref()), obey).flatten()
+        self.end.0.deliver(|| (self.deliver)(request, time.as_deref()), obey).flatten()
     }
 }
 
@@ -182,7 +180,7 @@ impl Ambassador {
     pub fn connect(
         &self,
         model: CallbackModel,
-        deliver: impl Fn(&[u8], Option<&str>) -> Option<String> + Send + Sync + 'static,
+        deliver: impl Fn(&CallbackRequest, Option<&str>) -> Option<String> + Send + Sync + 'static,
         configuration: Option<&RtiConfiguration>,
         credentials: Option<&Credentials>,
     ) -> RtiResult<ConfigurationResult> {

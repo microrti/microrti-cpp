@@ -184,7 +184,7 @@ namespace microrti
          Writer request;
          std::size_t const message = request.begin(20);
          request.text(1, synchronizationPointLabel);
-         request.octets(2, octetsOf(userSuppliedTag));
+         request.lentOctets(2, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 21, raised);
       }
@@ -200,7 +200,7 @@ namespace microrti
          Writer request;
          std::size_t const message = request.begin(21);
          request.text(1, synchronizationPointLabel);
-         request.octets(2, octetsOf(userSuppliedTag));
+         request.lentOctets(2, octetsOf(userSuppliedTag));
          writeHandleSet(request, 3, synchronizationSet);
          request.end(message);
          exchange(request, 22, raised);
@@ -736,7 +736,7 @@ namespace microrti
          std::size_t const message = request.begin(62);
          writeHandle(request, 1, objectInstance);
          writeHandleValueMap(request, 2, attributeValues);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 63, raised);
       }
@@ -754,7 +754,7 @@ namespace microrti
          std::size_t const message = request.begin(63);
          writeHandle(request, 1, objectInstance);
          writeHandleValueMap(request, 2, attributeValues);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          writeTime(request, 4, time);
          request.end(message);
          Response const response = exchange(request, 64, raised);
@@ -773,7 +773,7 @@ namespace microrti
          std::size_t const message = request.begin(64);
          writeHandle(request, 1, interactionClass);
          writeHandleValueMap(request, 2, parameterValues);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 65, raised);
       }
@@ -791,7 +791,7 @@ namespace microrti
          std::size_t const message = request.begin(65);
          writeHandle(request, 1, interactionClass);
          writeHandleValueMap(request, 2, parameterValues);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          writeTime(request, 4, time);
          request.end(message);
          Response const response = exchange(request, 66, raised);
@@ -812,7 +812,7 @@ namespace microrti
          writeHandle(request, 1, interactionClass);
          writeHandle(request, 2, objectInstance);
          writeHandleValueMap(request, 3, parameterValues);
-         request.octets(4, octetsOf(userSuppliedTag));
+         request.lentOctets(4, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 67, raised);
       }
@@ -831,7 +831,7 @@ namespace microrti
          writeHandle(request, 1, interactionClass);
          writeHandle(request, 2, objectInstance);
          writeHandleValueMap(request, 3, parameterValues);
-         request.octets(4, octetsOf(userSuppliedTag));
+         request.lentOctets(4, octetsOf(userSuppliedTag));
          writeTime(request, 5, time);
          request.end(message);
          Response const response = exchange(request, 68, raised);
@@ -848,7 +848,7 @@ namespace microrti
          Writer request;
          std::size_t const message = request.begin(68);
          writeHandle(request, 1, objectInstance);
-         request.octets(2, octetsOf(userSuppliedTag));
+         request.lentOctets(2, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 69, raised);
       }
@@ -863,7 +863,7 @@ namespace microrti
          Writer request;
          std::size_t const message = request.begin(69);
          writeHandle(request, 1, objectInstance);
-         request.octets(2, octetsOf(userSuppliedTag));
+         request.lentOctets(2, octetsOf(userSuppliedTag));
          writeTime(request, 3, time);
          request.end(message);
          Response const response = exchange(request, 70, raised);
@@ -895,7 +895,7 @@ namespace microrti
          std::size_t const message = request.begin(71);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, attributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 72, raised);
       }
@@ -911,7 +911,7 @@ namespace microrti
          std::size_t const message = request.begin(72);
          writeHandle(request, 1, objectClass);
          writeHandleSet(request, 2, attributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 73, raised);
       }
@@ -1014,7 +1014,7 @@ namespace microrti
          std::size_t const message = request.begin(78);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, attributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 79, raised);
       }
@@ -1032,7 +1032,7 @@ namespace microrti
          std::size_t const message = request.begin(79);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, attributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 80, raised);
       }
@@ -1050,7 +1050,7 @@ namespace microrti
          std::size_t const message = request.begin(80);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, confirmedAttributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 81, raised);
       }
@@ -1068,7 +1068,7 @@ namespace microrti
          std::size_t const message = request.begin(81);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, desiredAttributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 82, raised);
       }
@@ -1087,7 +1087,7 @@ namespace microrti
          std::size_t const message = request.begin(82);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, desiredAttributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 83, raised);
       }
@@ -1103,7 +1103,7 @@ namespace microrti
          std::size_t const message = request.begin(83);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, attributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 84, raised);
       }
@@ -1121,7 +1121,7 @@ namespace microrti
          std::size_t const message = request.begin(84);
          writeHandle(request, 1, objectInstance);
          writeHandleSet(request, 2, attributes);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          Response const response = exchange(request, 85, raised);
          divestedAttributes = response.read(
@@ -1686,7 +1686,7 @@ namespace microrti
          writeHandle(request, 1, interactionClass);
          writeHandleValueMap(request, 2, parameterValues);
          writeHandleSet(request, 3, regions);
-         request.octets(4, octetsOf(userSuppliedTag));
+         request.lentOctets(4, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 122, raised);
       }
@@ -1706,7 +1706,7 @@ namespace microrti
          writeHandle(request, 1, interactionClass);
          writeHandleValueMap(request, 2, parameterValues);
          writeHandleSet(request, 3, regions);
-         request.octets(4, octetsOf(userSuppliedTag));
+         request.lentOctets(4, octetsOf(userSuppliedTag));
          writeTime(request, 5, time);
          request.end(message);
          Response const response = exchange(request, 123, raised);
@@ -1728,7 +1728,7 @@ namespace microrti
          std::size_t const message = request.begin(123);
          writeHandle(request, 1, objectClass);
          writeRegionPairs(request, 2, attributesAndRegions);
-         request.octets(3, octetsOf(userSuppliedTag));
+         request.lentOctets(3, octetsOf(userSuppliedTag));
          request.end(message);
          exchange(request, 124, raised);
       }

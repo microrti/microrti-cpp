@@ -8,6 +8,11 @@
  * 1516.1-2025). An RTI ambassador or an embedded RTI is a number that is never reused, never an address:
  * an unknown or released number is a failure, not a crash.
  *
+ * The messages of the services and of the callbacks cross in pieces: `request` points to `pieces` of them, and
+ * the message is their octets one after the other. A large value is a piece of its own, which neither side has
+ * to copy to put the message together. A message in one piece is as good as any other. In those the core gives,
+ * a value is never cut, and one of 4096 octets or more is a piece of its own, at any address.
+ *
  * Every function that returns int32_t returns MRTI_OK, or MRTI_FAILED with the failure in its last
  * argument: the name of a standard exception, a line feed, the details. A panic of the core is such a
  * failure (RTIinternalError). No C++ exception may leave a function given to the core.
@@ -96,7 +101,7 @@ extern "C" {
 #endif
 
 /* Changes when this file changes in a way that breaks a caller; mrti_abi_version returns it. */
-#define MRTI_ABI_VERSION 1u
+#define MRTI_ABI_VERSION 2u
 
 #define MRTI_OK 0
 #define MRTI_FAILED 1
@@ -116,11 +121,13 @@ typedef struct mrti_buffer {
    size_t capacity;
 } mrti_buffer;
 
-/* Delivers one callback: `request` is the serialized CallbackRequest as the RTI sent it, `time_name` the
- * name of the logical time implementation of its times (null before the first Join of the connection).
+/* Delivers one callback: `request` is the serialized CallbackRequest as the RTI sent it, in pieces lent until
+ * this function returns, `time_name` the name of the logical time implementation of its times (null before the
+ * first Join of the connection).
  * Leaves `failure` alone when the federate ambassador accepted the callback, else sets it with
  * mrti_buffer_set: the core reports it to the RTI as FederateInternalError. */
-typedef void (*mrti_deliver)(void* context, mrti_bytes request, mrti_bytes time_name, mrti_buffer* failure);
+typedef void (*mrti_deliver)(void* context, mrti_bytes const* request, size_t pieces, mrti_bytes time_name,
+                             mrti_buffer* failure);
 
 /* Called exactly once per context given to mrti_connect, also when it fails, when the core will not use
  * the context any more: see "The end of a connection" above. May be null. */
@@ -174,9 +181,10 @@ int32_t mrti_disable_callbacks(int64_t ambassador, mrti_buffer* failure);
 int32_t mrti_state(int64_t ambassador, int32_t* state, mrti_buffer* failure);
 /* 1 when the calling thread is delivering a callback of this ambassador (12.8). */
 int32_t mrti_within_callback(int64_t ambassador, int32_t* within, mrti_buffer* failure);
-/* Any service without a function of its own above. An exception of the RTI is not a failure: it is the
- * alternative ExceptionData of the CallResponse. */
-int32_t mrti_call(int64_t ambassador, mrti_bytes request, mrti_buffer* response, mrti_buffer* failure);
+/* Any service without a function of its own above: a serialized CallRequest, in pieces. An exception of the RTI
+ * is not a failure: it is the alternative ExceptionData of the CallResponse. */
+int32_t mrti_call(int64_t ambassador, mrti_bytes const* request, size_t pieces, mrti_buffer* response,
+                  mrti_buffer* failure);
 
 /* ---- RTIs inside the process ---- */
 /* `password` may be null; `tick_period` in seconds, 0 or less for the default. */

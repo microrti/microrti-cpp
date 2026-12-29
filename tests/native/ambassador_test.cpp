@@ -54,7 +54,7 @@ namespace
          {"mrti_within_callback",
           [](int64_t id, mrti_buffer* failure) { return mrti_within_callback(id, &out, failure); }},
          {"mrti_call",
-          [](int64_t id, mrti_buffer* failure) { return mrti_call(id, lend(request), nullptr, failure); }},
+          [](int64_t id, mrti_buffer* failure) { return callInOnePiece(id, lend(request), nullptr, failure); }},
          {"mrti_mock_push_reply",
           [](int64_t id, mrti_buffer* failure) { return mrti_mock_push_reply(id, lend(request), failure); }},
          {"mrti_mock_push_exception",
@@ -393,7 +393,7 @@ TEST_CASE("a service goes to the RTI as it is and its answer comes back as it is
       REQUIRE(mrti_mock_push_reply(rti.id, lend(answer), failure) == MRTI_OK);
       Buffer response;
       std::string const request = field(135, field(1, "HLAinteractionRoot.\xc3\x89t\xc3\xa9"));
-      CHECK(mrti_call(rti.id, lend(request), response, failure) == MRTI_OK);
+      CHECK(callInOnePiece(rti.id, lend(request), response, failure) == MRTI_OK);
       CHECK(response.text() == answer);
       CHECK(rti.requests() == std::vector<std::string>{request});
    }
@@ -401,23 +401,23 @@ TEST_CASE("a service goes to the RTI as it is and its answer comes back as it is
    {
       REQUIRE(mrti_mock_push_exception(rti.id, lend("NameNotFound"), lend("what?"), failure) == MRTI_OK);
       Buffer response;
-      CHECK(mrti_call(rti.id, lend(field(135, "")), response, failure) == MRTI_OK);
+      CHECK(callInOnePiece(rti.id, lend(field(135, "")), response, failure) == MRTI_OK);
       CHECK(response.text() == field(1, field(1, "NameNotFound") + field(2, "what?")));
       CHECK_FALSE(failure.given());
    }
    SUBCASE("what is no request is not sent")
    {
       Buffer response;
-      CHECK(mrti_call(rti.id, nothing, response, failure) == MRTI_FAILED);
+      CHECK(callInOnePiece(rti.id, nothing, response, failure) == MRTI_FAILED);
       CHECK(failure.text() == "RTIinternalError\nthe call request is missing");
-      CHECK(mrti_call(rti.id, lend("\xff"), response, failure) == MRTI_FAILED);
+      CHECK(callInOnePiece(rti.id, lend("\xff"), response, failure) == MRTI_FAILED);
       CHECK(failure.text().find("RTIinternalError\nmalformed call request") == 0);
-      CHECK(mrti_call(rti.id, lend(std::string()), response, failure) == MRTI_FAILED);
+      CHECK(callInOnePiece(rti.id, lend(std::string()), response, failure) == MRTI_FAILED);
       CHECK(failure.name() == internalError);
       // The services that have a function of their own.
       for (unsigned const service : {1u, 2u, 3u, 4u, 5u, 15u, 16u, 17u, 18u, 19u}) {
          CAPTURE(service);
-         CHECK(mrti_call(rti.id, lend(field(service, "")), response, failure) == MRTI_FAILED);
+         CHECK(callInOnePiece(rti.id, lend(field(service, "")), response, failure) == MRTI_FAILED);
          CHECK(failure.name() == internalError);
       }
       CHECK_FALSE(response.given());
@@ -524,11 +524,77 @@ TEST_CASE("what a callback reports as its failure is told to the RTI")
    CHECK(rti.callbackResponses() == expected);
 }
 
+TEST_CASE("a request may come in pieces, cut anywhere")
+{
+   Receiver receiver;
+   Ambassador rti(newMock());
+   REQUIRE(rti.connect(MRTI_EVOKED, receiver) == "");
+   rti.requests();
+   Buffer failure;
+   Buffer response;
+   std::string const request = field(135, field(1, "HLAinteractionRoot.Ping"));
+   for (size_t cut = 0; cut <= request.size(); ++cut) {
+      CAPTURE(cut);
+      std::string const front = request.substr(0, cut);
+      std::string const back = request.substr(cut);
+      mrti_bytes const pieces[] = {lend(front), lend(std::string()), lend(back)};
+      CHECK(mrti_call(rti.id, pieces, 3, response, failure) == MRTI_OK);
+      CHECK(rti.requests() == std::vector<std::string>{request});
+   }
+   mrti_bytes const incomplete[] = {lend(request), nothing};
+   for (mrti_bytes const* pieces : {static_cast<mrti_bytes const*>(nullptr), incomplete}) {
+      CHECK(mrti_call(rti.id, pieces, pieces == nullptr ? 0 : 2, response, failure) == MRTI_FAILED);
+      CHECK(failure.text() == "RTIinternalError\nthe call request is missing");
+   }
+   CHECK(mrti_call(rti.id, incomplete, 0, response, failure) == MRTI_FAILED);
+   CHECK(rti.requests().empty());
+}
+
+TEST_CASE("the large values of a callback are pieces of their own, and nothing else is")
+{
+   struct Seen
+   {
+      std::vector<std::string> pieces;
+   } seen;
+   auto deliver = [](void* context, mrti_bytes const* request, size_t pieces, mrti_bytes, mrti_buffer*) {
+      for (size_t i = 0; i < pieces; ++i) {
+         static_cast<Seen*>(context)->pieces.emplace_back(reinterpret_cast<char const*>(request[i].data),
+                                                          request[i].length);
+      }
+   };
+   Ambassador rti(newMock());
+   Buffer failure;
+   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, deliver, nullptr, &seen, nothing, nothing, nullptr, failure)
+           == MRTI_OK);
+   std::string const small(4095, 's');
+   std::string const large(4096, 'l');
+   std::string const larger(70000, 'L');
+   auto const pair = [](std::string const& handle, std::string const& value) {
+      return field(1, field(1, field(1, handle)) + field(2, value));
+   };
+   // ReceiveInteraction: the class, the values, the tag.
+   unsigned const receiveInteraction = 33;
+   std::string const values = pair("1", small) + pair("2", large) + pair("3", larger);
+   std::string const content = field(1, field(1, "C")) + field(2, values) + field(3, large);
+   CHECK(rti.push(receiveInteraction, content) == "");
+   CHECK(rti.evokeMultiple(0, 60) == "");
+   REQUIRE(seen.pieces.size() >= 6);
+   CHECK(seen.pieces[1] == large);
+   CHECK(seen.pieces[3] == larger);
+   CHECK(seen.pieces[5] == large);
+   std::string together;
+   for (std::string const& piece : seen.pieces) {
+      together += piece;
+   }
+   CHECK(together == field(receiveInteraction, content));
+   CHECK(seen.pieces[0].find(small) != std::string::npos);
+}
+
 TEST_CASE("an empty failure is a failure, and text that is no UTF-8 is repaired")
 {
    Ambassador rti(newMock());
    Buffer failure;
-   auto deliver = [](void* context, mrti_bytes, mrti_bytes, mrti_buffer* wrong) {
+   auto deliver = [](void* context, mrti_bytes const*, size_t, mrti_bytes, mrti_buffer* wrong) {
       bool& first = *static_cast<bool*>(context);
       mrti_buffer_set(wrong, first ? nothing : lend("\xff!"));
       first = false;

@@ -165,6 +165,138 @@ TEST_CASE("messages nested deeper than any of the Federate Protocol")
    CHECK(same);
 }
 
+TEST_CASE("lent values stay where they are, and the lengths around them count them")
+{
+   // Sizes on both sides of what is lent, and of what a length takes.
+   std::size_t const sizes[] = {0, 1, LENT_FROM - 1, LENT_FROM, 16383, 16384, 70000};
+   for (std::size_t const first : sizes) {
+      for (std::size_t const second : sizes) {
+         for (std::size_t const third : sizes) {
+            CAPTURE(first);
+            CAPTURE(second);
+            CAPTURE(third);
+            std::string const a(first, 'a');
+            std::string const b(second, 'b');
+            std::string const c(third, 'c');
+            Writer writer;
+            std::size_t const outer = writer.begin(1);
+            writer.lentOctets(2, Octets(a));
+            std::size_t const inner = writer.begin(3);
+            writer.uint32(4, 5);
+            writer.lentOctets(6, Octets(b));
+            std::size_t const innermost = writer.begin(7);
+            writer.lentOctets(8, Octets(c));
+            writer.end(innermost);
+            writer.end(inner);
+            writer.lentOctets(9, Octets(a));
+            writer.end(outer);
+            writer.lentOctets(10, Octets(b));
+            auto const given = [](int number, std::string const& value) {
+               return value.empty() ? std::string() : field(number, value);
+            };
+            std::string const expected =
+               field(1, given(2, a) + field(3, "\x20\x05" + given(6, b) + field(7, given(8, c))) + given(9, a)) +
+               given(10, b);
+            std::vector<mrti_bytes> const pieces = writer.pieces();
+            std::string together;
+            std::size_t lent = 0;
+            for (mrti_bytes const& piece : pieces) {
+               together += string(Octets(piece.data, piece.length));
+               for (std::string const* value : {&a, &b, &c}) {
+                  lent += piece.data == reinterpret_cast<unsigned char const*>(value->data()) ? 1 : 0;
+               }
+            }
+            bool const same = (pieces.empty() ? bytes(writer) : together) == expected;
+            CHECK(same);
+            CHECK(lent == (first >= LENT_FROM ? 2u : 0u) + (second >= LENT_FROM ? 2u : 0u) +
+                             (third >= LENT_FROM ? 1u : 0u));
+         }
+      }
+   }
+}
+
+TEST_CASE("a message in pieces is read like one in one piece, wherever it is cut")
+{
+   // The octets of a value or of a double are never cut by the core; everything else may be.
+   std::string const inner = field(1, "") + field(2, "value") + "\x18\x96\x01" + field(4, field(5, "deep"));
+   std::string const message = field(6, inner) + "\x39" "12345678" + field(8, "last") + field(9, "");
+   auto const text = [](Reader reader) {
+      std::string all;
+      while (int const number = reader.next()) {
+         all += std::to_string(number) + ':';
+         if (number == 6 || number == 4) {
+            Reader nested = reader.message();
+            while (int const within = nested.next()) {
+               all += std::to_string(within) + '=';
+               if (within == 3) {
+                  all += std::to_string(nested.uint32());
+               } else if (within == 4) {
+                  Reader deep = nested.message();
+                  all += std::to_string(deep.next()) + string(deep.octets()) + std::to_string(deep.next());
+               } else {
+                  all += string(nested.octets());
+               }
+            }
+         } else if (number == 7) {
+            all += std::to_string(reader.float64());
+         } else {
+            all += string(reader.octets());
+         }
+         all += ';';
+      }
+      return all;
+   };
+   auto const skipped = [](Reader reader) {
+      int fields = 0;
+      while (reader.next() != 0) {
+         reader.skip();
+         ++fields;
+      }
+      return fields;
+   };
+   std::string const expected = text(Reader{Octets(message)});
+   std::size_t refused = 0;
+   for (std::size_t first = 0; first <= message.size(); ++first) {
+      for (std::size_t second = first; second <= message.size(); ++second) {
+         CAPTURE(first);
+         CAPTURE(second);
+         auto const* const data = reinterpret_cast<unsigned char const*>(message.data());
+         mrti_bytes const pieces[] = {{data, first},
+                                      {data + first, second - first},
+                                      {data + second, 0},
+                                      {data + second, message.size() - second}};
+         try {
+            std::string const got = text(Reader(pieces, 4));
+            CHECK(got == expected);
+         } catch (WireError const& error) {
+            CHECK(std::string(error.what()).find("is cut in two") != std::string::npos);
+            ++refused;
+         }
+         // One octet less is a truncated message, not a read past its end.
+         if (second != message.size()) {
+            mrti_bytes const less[] = {pieces[0], pieces[1], {data + second, message.size() - second - 1}};
+            CHECK_THROWS_AS(text(Reader(less, 3)), WireError);
+         }
+      }
+   }
+   // Inside "value", "deep", the double and "last".
+   std::size_t const n = message.size() + 1;
+   std::size_t const harmless = n - (4 + 3 + 7 + 3);
+   CHECK(refused == n * (n + 1) / 2 - harmless * (harmless + 1) / 2);
+   // A number that its nested message truncates does not go on in what follows, which is in the same piece.
+   unsigned char const truncated[] = {0x32, 1, 0x18, 0x38, 1};
+   mrti_bytes const cut[] = {{truncated, 2}, {truncated + 2, 3}};
+   Reader outer(cut, 2);
+   REQUIRE(outer.next() == 6);
+   Reader nested = outer.message();
+   REQUIRE(nested.next() == 3);
+   CHECK_THROWS_AS(nested.uint32(), WireError);
+   CHECK(outer.next() == 7);
+   mrti_bytes const nothing[] = {{nullptr, 0}, {nullptr, 0}};
+   CHECK(skipped(Reader(nothing, 2)) == 0);
+   CHECK(skipped(Reader(nullptr, 0)) == 0);
+}
+
 TEST_CASE("the reader reads each type")
 {
    std::string const message("\x08\x96\x01"                              // 1: varint 150

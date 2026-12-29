@@ -119,7 +119,7 @@ pub fn end_connections(limit: Duration) {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
-    use microrti_client::proto::call_request;
+    use microrti_client::proto::{CallbackRequest, call_request};
     use microrti_client::testing::MockLink;
     use microrti_client::{CallbackModel, LinkFactory, RtiConfiguration, register_connector};
 
@@ -165,7 +165,7 @@ mod tests {
     fn connected(address: &str) -> (Ambassador, Arc<AtomicUsize>) {
         let count = Arc::<AtomicUsize>::default();
         let counted = Arc::clone(&count);
-        let deliver = move |_: &[u8], _: Option<&str>| {
+        let deliver = move |_: &CallbackRequest, _: Option<&str>| {
             counted.fetch_add(1, Ordering::SeqCst);
             None
         };

@@ -93,6 +93,8 @@ namespace
          {"u32", "uint32_t"},
          {"f64", "double"},
          {"Input", "mrti_bytes"},
+         {"*const Input", "mrti_bytes const*"},
+         {"usize", "size_t"},
          {"*mut Buffer", "mrti_buffer*"},
          {"*mut i32", "int32_t*"},
          {"*mut i64", "int64_t*"},

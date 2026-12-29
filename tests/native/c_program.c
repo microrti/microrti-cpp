@@ -55,11 +55,12 @@ struct counts {
    int released;
 };
 
-static void deliver(void* context, mrti_bytes request, mrti_bytes time_name, mrti_buffer* failure)
+static void deliver(void* context, mrti_bytes const* request, size_t pieces, mrti_bytes time_name,
+                    mrti_buffer* failure)
 {
    (void)time_name;
    (void)failure;
-   if (request.length != 0) {
+   if (pieces != 0 && request->length != 0) {
       ++((struct counts*)context)->delivered;
    }
 }

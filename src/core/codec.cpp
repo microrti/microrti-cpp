@@ -2,6 +2,8 @@
 
 #include "core/codec.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 
 #include "core/conveyed_region.h"
@@ -20,6 +22,17 @@ namespace microrti
          std::size_t const data = writer.begin(field);
          writer.octets(1, octets);
          writer.end(data);
+      }
+
+      void receive(VariableLengthData& data, Octets value)
+      {
+         auto const address = reinterpret_cast<std::uintptr_t>(value.data);
+         if (value.size >= LENT_FROM && address % alignof(std::max_align_t) == 0) {
+            // The federate cannot write to it: it gets a reference to a const object. A copy has octets of its own.
+            data.setDataPointer(const_cast<unsigned char*>(value.data), value.size);
+         } else {
+            data.setData(value.data, value.size);
+         }
       }
 
       void writeRegionPairs(Writer& writer, int field, AttributeHandleSetRegionHandleSetPairVector const& pairs)

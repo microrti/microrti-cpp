@@ -52,14 +52,14 @@ namespace microrti
       {
          std::size_t size = 0;
          for (auto const& value : values) {
-            size += value.second.size();
+            size += value.second.size() < LENT_FROM ? value.second.size() : 0;
          }
          writer.expect(size);
          std::size_t const map = writer.begin(field);
          for (auto const& value : values) {
             std::size_t const pair = writer.begin(1);
             writeHandle(writer, 1, value.first);
-            writer.octets(2, octetsOf(value.second));
+            writer.lentOctets(2, octetsOf(value.second));
             writer.end(pair);
          }
          writer.end(map);
@@ -103,6 +103,12 @@ namespace microrti
          return handles;
       }
 
+      // Makes `data` a value the federate gets with a callback. A large one is lent, for the message outlives the
+      // callback, but only if it lies where any type may: no alignment is promised (12.12.6.4), and yet there are
+      // federates that cast `data()` to a type of theirs. So does one that the core has in an allocation of its
+      // own; one that is a part of what came from the network is copied, and so is a small one.
+      void receive(rti1516_2025::VariableLengthData& data, Octets value);
+
       template <class Map>
       Map readHandleValueMap(Reader message)
       {
@@ -127,17 +133,9 @@ namespace microrti
             // The RTI sends the handles in their order: the place is found at once.
             auto const place = values.emplace_hint(values.end(), std::piecewise_construct,
                                                    std::forward_as_tuple(handle), std::forward_as_tuple());
-            // A copy, though the message outlives the callback and its octets could be lent. They lie at any
-            // address there. No alignment is promised (12.12.6.4), but there are federates that cast `data()` to a
-            // type of theirs, which the copy makes safe, and only large values would gain from lending.
-            place->second.setData(value.data, value.size);
+            receive(place->second, value);
          }
          return values;
-      }
-
-      inline rti1516_2025::VariableLengthData makeData(Octets octets)
-      {
-         return rti1516_2025::VariableLengthData(octets.data, octets.size);
       }
 
       rti1516_2025::RangeBounds readRangeBounds(Reader message);
