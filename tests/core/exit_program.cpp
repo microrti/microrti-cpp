@@ -24,11 +24,13 @@
 
 #include "core/system.h"
 
+// Two separate questions: with a sanitizer, a header of GCC defines a __has_feature that always says no.
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
 #define TESTS_THREAD_SANITIZER
 #endif
-#elif defined(__SANITIZE_THREAD__)
+#endif
+#if defined(__SANITIZE_THREAD__) && !defined(TESTS_THREAD_SANITIZER)
 #define TESTS_THREAD_SANITIZER
 #endif
 #ifdef TESTS_THREAD_SANITIZER
