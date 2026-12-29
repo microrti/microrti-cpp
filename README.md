@@ -23,7 +23,9 @@ Linux, macOS and Windows, on x86-64 and ARM64.
 
 ## Status
 
-Under construction: nothing is released yet. The version in preparation is 0.1.0.
+Version 0.1.0, the first one, on top of the Rust crates 0.8.3 of MicroRTI. The
+[releases](https://github.com/microrti/microrti-cpp/releases) have an archive for each of eight platforms, with the
+headers, the libraries and a CMake package: a program built with them needs no Rust.
 
 ## A first federation
 
