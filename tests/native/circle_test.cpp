@@ -56,6 +56,15 @@ namespace
       }
    }
 
+   // For less time than a sleep takes: those of Windows all end with the same tick of its clock, and threads that
+   // sleep then go on in step.
+   void keepBusy(std::chrono::microseconds duration)
+   {
+      auto const end = std::chrono::steady_clock::now() + duration;
+      while (std::chrono::steady_clock::now() < end) {
+      }
+   }
+
    // Several threads that wait for one another once.
    class Meeting
    {
@@ -805,12 +814,20 @@ TEST_CASE("a circle is seen when the ambassador in it has connected again meanwh
    // makes the next one again and again. Every callback returns.
    Embedded const embedded;
    std::atomic<bool> stop{false};
+   // In some rounds nobody disables the callbacks of `one`.
+   std::atomic<bool> alone{false};
+   std::atomic<int> disabling{0};
    Receiver first;
    Receiver second;
    Ambassador one(embedded.ambassador());
    Ambassador two(embedded.ambassador());
    first.during = [&](std::string const&) { return disable(two.id); };
-   second.during = [&](std::string const&) { return disable(one.id); };
+   second.during = [&](std::string const&) {
+      ++disabling;
+      std::string const outcome = alone ? std::string() : disable(one.id);
+      --disabling;
+      return outcome;
+   };
    REQUIRE(two.connect(MRTI_IMMEDIATE, second) == "");
    std::atomic<int> rounds{0};
    std::thread busy([&] {
@@ -818,15 +835,26 @@ TEST_CASE("a circle is seen when the ambassador in it has connected again meanwh
       while (!stop) {
          enable(two.id);
          rti.call(listFederationExecutions);
-         std::this_thread::sleep_for(std::chrono::microseconds(20));
+         keepBusy(std::chrono::microseconds(20));
       }
    });
    std::thread again([&] {
       Rti rti(one.id);
       while (!stop) {
+         // What was done to a connection is over with it: the callback of the next one comes, unless its callbacks
+         // are disabled in their turn, which chance may have happen to all the others.
+         alone = rounds % 10 == 0;
+         if (alone) {
+            require(eventually([&] { return disabling == 0; }), "a Disable Callbacks of the round before");
+         }
+         size_t const before = first.count();
          rti.connect(MRTI_IMMEDIATE, first);
          rti.call(listFederationExecutions);
-         std::this_thread::sleep_for(std::chrono::microseconds(rounds % 50));
+         if (alone) {
+            require(first.waitFor(before + 1), "the callback of a connection whose callbacks nobody disables");
+         } else {
+            keepBusy(std::chrono::microseconds(rounds % 50));
+         }
          rti.close();
          ++rounds;
       }
@@ -834,7 +862,8 @@ TEST_CASE("a circle is seen when the ambassador in it has connected again meanwh
    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
    while (std::chrono::steady_clock::now() < end) {
       int const before = rounds;
-      require(eventually([&] { return rounds > before; }), "a circle through a new connection");
+      require(eventually([&] { return rounds > before; }),
+              "a circle through a new connection, or the callback of one whose callbacks nobody disables");
    }
    stop = true;
    busy.join();
