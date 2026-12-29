@@ -159,7 +159,7 @@ bool exitLibraryKeep(char const* scenario, char const* address, char const* mode
             try {
                kept.rti->evokeMultipleCallbacks(3600.0, 3600.0);
             } catch (Exception const&) {
-               // The connection ends while it waits, where threads go on.
+               // Windows ends the thread while it waits: nobody is left to tell.
             }
          }).detach();
          // For the thread to wait in there.

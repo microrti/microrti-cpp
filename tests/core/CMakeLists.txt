@@ -93,10 +93,11 @@ if (WIN32)
 endif ()
 target_compile_definitions(core_exit_library_program PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 foreach (rti embedded network)
-   set(cases destroyed:immediate destroyed:evoked services:immediate services:evoked evoking:evoked)
+   set(cases destroyed:immediate destroyed:evoked services:immediate services:evoked)
    if (WIN32)
-      # Elsewhere `_Exit` destroys no object, and the threads that remain go on.
-      list(APPEND cases abrupt:immediate abrupt:evoked callback:immediate)
+      # Elsewhere `_Exit` destroys no object, and the threads that remain go on: they would use an ambassador that is
+      # destroyed.
+      list(APPEND cases evoking:evoked abrupt:immediate abrupt:evoked callback:immediate)
    endif ()
    foreach (case IN LISTS cases)
       string(REPLACE ":" ";" case "${case}")
