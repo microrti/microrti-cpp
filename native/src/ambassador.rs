@@ -143,7 +143,7 @@ impl<F: Fn(&CallbackRequest, Option<&str>) -> Option<String>> Receiver<F> {
             let _ = rti.as_ref().map(RtiAmbassador::disable_callbacks);
         };
         let close = || {
-            let _ = self.callbacks.open(|| rti.as_ref().map(RtiAmbassador::close));
+            let _ = rti.as_ref().map(RtiAmbassador::close);
         };
         let callback = || (self.deliver)(request, time.as_deref());
         self.callbacks.deliver(&self.end.0, callback, disable, close).flatten()
@@ -243,19 +243,17 @@ impl Ambassador {
         let _turn = self.turn.take().ok_or_else(circle)?;
         // A connected ambassador refuses at once (4.2.5): there is nothing to wait for.
         connected().map_or(Ok(()), Err)?;
-        // For the callback in progress of a connection that was lost. Those of the new one may begin before
-        // Connect has returned: nobody waits for them here.
         let number = self.begun.fetch_add(1, Ordering::SeqCst) + 1;
-        let _wait = Wait::begin(Awaited::Earlier(Arc::clone(&self.callbacks), number)).ok_or_else(circle)?;
         let connection = Arc::new(Connection::new(number));
         self.add(&connection)?;
+        let end = SetWhenDropped(Arc::clone(&connection));
+        // For the callback in progress of a connection that was lost: the client waits for it whatever comes of
+        // this Connect. Those of the new connection may begin before Connect has returned: nobody waits for them
+        // here.
+        let _wait = Wait::begin(Awaited::Earlier(Arc::clone(&self.callbacks), number)).ok_or_else(circle)?;
         let rti = self.rti.downgrade();
         let opened = Arc::clone(&self.opened);
-        let receiver = Receiver {
-            deliver,
-            callbacks: Arc::clone(&self.callbacks),
-            end: SetWhenDropped(Arc::clone(&connection)),
-        };
+        let receiver = Receiver { deliver, callbacks: Arc::clone(&self.callbacks), end };
         let federate = move |request: CallbackRequest| {
             if process_is_ending() && opened.network.load(Ordering::SeqCst) {
                 return Ok(());
@@ -265,8 +263,7 @@ impl Ambassador {
                 Some(failure) => Err(FederateInternalError::new(failure)),
             }
         };
-        let result =
-            self.callbacks.open(|| self.rti.connect_raw(federate, model, configuration, credentials))?;
+        let result = self.rti.connect_raw(federate, model, configuration, credentials)?;
         connection.made.store(true, Ordering::SeqCst);
         // Either `end` waits for the connection, or its flag is seen here.
         if self.ended.load(Ordering::SeqCst) {
@@ -290,7 +287,7 @@ impl Ambassador {
     pub fn end(&self) {
         self.ended.store(true, Ordering::SeqCst);
         if self.within_callback() {
-            return self.callbacks.open(|| self.rti.close());
+            return self.rti.close();
         }
         while !self.finish() && !self.leave() {}
     }
@@ -319,7 +316,7 @@ impl Ambassador {
     /// progress waits for: then it goes once the callback in progress has returned.
     pub fn close(&self) {
         if self.within_callback() {
-            return self.callbacks.open(|| self.rti.close());
+            return self.rti.close();
         }
         self.close_in(self.turn.take());
     }
@@ -354,7 +351,7 @@ impl Ambassador {
             Some(None) => return false,
             wait => wait,
         };
-        self.callbacks.open(|| self.rti.close());
+        self.rti.close();
         // The client lets go of the receiver, but the thread that was delivering the last callback may be
         // the one that drops it, a moment after the client tells that the connection has ended.
         for connection in connections.iter().filter(|connection| connection.made.load(Ordering::SeqCst)) {
@@ -427,7 +424,7 @@ impl Ambassador {
 
     /// The callback in progress, for a thread that waits until another one has ended this ambassador.
     pub fn callback_in_progress(&self) -> Awaited {
-        self.callbacks.evoked()
+        self.callbacks.any()
     }
 
     /// True when the calling thread is delivering a callback of this ambassador: the six services of 12.8
@@ -457,6 +454,9 @@ impl Ambassador {
     /// Evoke Callback (10.57) without `maximum`, Evoke Multiple Callbacks (10.58) with it. Evokes nothing
     /// when another thread is delivering a callback that waits for the calling one.
     pub fn evoke(&self, minimum: Duration, maximum: Option<Duration>) -> RtiResult<bool> {
+        // Before the model is asked: the client answers at once when another thread connects in the immediate model
+        // after that, and the callbacks of that connection are then doubted.
+        let awaited = self.callback_in_progress();
         let _wait = if self.within_callback() {
             // For the client to refuse (12.8).
             None
@@ -464,7 +464,7 @@ impl Ambassador {
             // Nothing to evoke and nothing to wait for, as the client would answer.
             return Ok(false);
         } else {
-            match Wait::begin(self.callback_in_progress()) {
+            match Wait::begin(awaited) {
                 None => return Ok(false),
                 wait => wait,
             }
@@ -487,7 +487,7 @@ impl Ambassador {
             return self.rti.disable_callbacks();
         }
         loop {
-            let awaited = self.callbacks.disabled();
+            let awaited = self.callback_in_progress();
             // The callback in progress does it in every case: the end of the wait is then seen here, not in the
             // client. Refused during a save or a restore like Disable Callbacks, but without waiting. No
             // callback can begin before the one in progress has returned, enabled or not.
@@ -498,7 +498,7 @@ impl Ambassador {
                 }
                 return Ok(());
             }
-            // The client waits only for a callback that begins right now.
+            // The client waits only for a callback that begins right now, and not at all when it refuses.
             if let Some(_wait) = Wait::begin(awaited) {
                 return self.rti.disable_callbacks();
             }
@@ -522,5 +522,108 @@ impl Ambassador {
     /// ambassador of the client must know are refused: they have functions of their own.
     pub fn call(&self, request: CallRequest) -> RtiResult<CallResponse> {
         self.rti.call_raw(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::{self, Write as _};
+    use std::sync::mpsc;
+    use std::thread;
+
+    use microrti_client::proto::{InitiateFederateSave, callback_request};
+
+    use super::*;
+    use crate::ending::this_thread;
+    use crate::waiting::{doubt, waits};
+
+    const NOTHING: fn() = || {};
+
+    fn scripted() -> Ambassador {
+        Ambassador::new(Source::Mock(Script::new()))
+    }
+
+    /// Where something is written that stops until the other end of the channel is dropped.
+    struct Stopped {
+        reached: mpsc::Sender<()>,
+        go_on: mpsc::Receiver<()>,
+    }
+
+    impl fmt::Write for Stopped {
+        fn write_str(&mut self, _: &str) -> fmt::Result {
+            let _ = self.reached.send(());
+            let _ = self.go_on.recv();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_disable_that_the_client_refuses_closes_no_circle() {
+        let saving = scripted();
+        saving.connect(CallbackModel::Evoked, |_, _| None, None, None).unwrap();
+        saving.join(None, "one", "Saved", None).unwrap();
+        let save = InitiateFederateSave { label: "label".to_owned() };
+        saving.mock().unwrap().push_callback(callback_request::CallbackRequest::InitiateFederateSave(save));
+        saving.evoke(Duration::from_secs(60), None).unwrap();
+        let polling = Arc::<Callbacks>::default();
+        thread::scope(|scope| {
+            // The client writes with its state locked: it cannot answer meanwhile.
+            let (reached, writing) = mpsc::channel();
+            let (answer, go_on) = mpsc::channel();
+            let rti = &saving.rti;
+            scope.spawn(move || write!(Stopped { reached, go_on }, "{rti:?}"));
+            writing.recv().unwrap();
+
+            let (begun, begins) = mpsc::channel();
+            let (disabling, asked) = (&saving, &polling);
+            let refused = scope.spawn(move || {
+                let callback = || {
+                    begun.send(this_thread()).unwrap();
+                    disabling.disable_callbacks()
+                };
+                asked.deliver(&Connection::new(1), callback, NOTHING, NOTHING)
+            });
+            let thread = begins.recv().unwrap();
+            while !waits(thread) {
+                thread::yield_now();
+            }
+
+            // A callback begins right now, and waits for the one that asks.
+            let callback = || {
+                assert_eq!(doubt(&polling.any()), Some(true));
+                drop(answer);
+                assert!(Wait::begin(polling.any()).is_some());
+            };
+            saving.callbacks.deliver(&Connection::new(2), callback, NOTHING, NOTHING).unwrap();
+            let refusal = refused.join().unwrap().unwrap().unwrap_err();
+            assert_eq!(refusal.kind, ExceptionKind::SaveInProgress);
+        });
+    }
+
+    #[test]
+    fn a_connect_refused_because_the_ambassador_has_ended_waits_for_nothing() {
+        let (ended, polling) = (scripted(), Arc::<Callbacks>::default());
+        ended.end();
+        thread::scope(|scope| {
+            // What tells the Connect that the ambassador has ended comes after this.
+            let connections = ended.connections.lock().unwrap();
+            let (begun, begins) = mpsc::channel();
+            let (ended, asked) = (&ended, &polling);
+            let refused = scope.spawn(move || {
+                let callback = || {
+                    begun.send(this_thread()).unwrap();
+                    ended.connect(CallbackModel::Evoked, |_, _| None, None, None)
+                };
+                asked.deliver(&Connection::new(1), callback, NOTHING, NOTHING)
+            });
+            let thread = begins.recv().unwrap();
+            while ended.begun.load(Ordering::SeqCst) == 0 {
+                thread::yield_now();
+            }
+            thread::sleep(Duration::from_millis(50));
+            assert!(!waits(thread));
+            drop(connections);
+            assert!(refused.join().unwrap().unwrap().is_err());
+        });
     }
 }
