@@ -572,8 +572,7 @@ TEST_CASE("the large values of a callback are pieces of their own, and nothing e
    auto const pair = [](std::string const& handle, std::string const& value) {
       return field(1, field(1, field(1, handle)) + field(2, value));
    };
-   // ReceiveInteraction: the class, the values, the tag.
-   unsigned const receiveInteraction = 33;
+   // The class, the values, the tag.
    std::string const values = pair("1", small) + pair("2", large) + pair("3", larger);
    std::string const content = field(1, field(1, "C")) + field(2, values) + field(3, large);
    CHECK(rti.push(receiveInteraction, content) == "");
