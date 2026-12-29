@@ -63,6 +63,9 @@ pub fn thread_data_is_gone() -> bool {
 
 /// True while Windows destroys the `thread_local` variables of the calling thread: until it is done, no thread of
 /// the process begins or ends. `exit` destroys those of its thread before, when the others still can.
+///
+/// Not seen on a thread that enters the core for the first time then, whose data of Rust begins there; nor, before
+/// Rust 1.98, for a variable in a DLL loaded after the core, which goes before that data.
 pub fn threads_stand_still() -> bool {
     cfg!(windows) && thread_data_is_gone()
 }

@@ -176,6 +176,9 @@ In short; every choice, with its clause, its reason and its test, is in
   as they do elsewhere, and the rest of the end of the connection comes after the end of the thread; Connect fails with
   `RTIinternalError`. A callback in progress that ends a connection itself, or joins a thread, would wait for the
   destructor that waits for it: end the connection before the end of the thread then.
+  The library sees that the thread is ending only when it has served that thread before and, for a `thread_local`
+  object in a DLL of the program, when the core was built with Rust 1.98 or later: the destructor of a connected
+  ambassador may wait for ever there otherwise.
 * Callbacks in progress on several threads that end the connection of each other's ambassador, or disable each
   other's callbacks, do not wait for each other in a circle: the last to call returns while the callback of the
   other ambassador is still in progress. The federate ambassador of that one must live until its callback returns.
