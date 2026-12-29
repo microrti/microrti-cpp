@@ -9,6 +9,11 @@
 //! destroys the data of a thread piece by piece, last made first, whatever the language: what the client
 //! uses could go before the ambassador, and what tells it after. [`Sentinel`] sees to the order.
 //!
+//! Windows destroys the `thread_local` variables of C++ after the data of Rust, and while it does so no other
+//! thread of the process can begin or end: each needs the lock Windows holds then. Whoever waits there for
+//! another thread to do so waits for ever ([`threads_stand_still`]). A thread that is there already goes on, such
+//! as the one that serves the network.
+//!
 //! The very last step of the process is [`crate::link::end_connections`]. From then on the other threads must
 //! not see their connections end, only the process: [`hold_back`] keeps them.
 
@@ -54,6 +59,12 @@ thread_local! {
 /// Every thread that enters the core asks, which is what makes the answer right later.
 pub fn thread_data_is_gone() -> bool {
     ALIVE.try_with(|_| ()).is_err()
+}
+
+/// True while Windows destroys the `thread_local` variables of the calling thread: until it is done, no thread of
+/// the process begins or ends. `exit` destroys those of its thread before, when the others still can.
+pub fn threads_stand_still() -> bool {
+    cfg!(windows) && thread_data_is_gone()
 }
 
 /// A number no other living thread has, zero excepted.

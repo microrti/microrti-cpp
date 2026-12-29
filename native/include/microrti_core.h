@@ -85,6 +85,11 @@
  * so, and may call every function. Once `exit` has destroyed the thread-local data of its thread, another
  * thread does the work while the caller waits, and delivers the callbacks it evokes.
  *
+ * While Windows destroys the thread_local objects of C++ of a thread, no other thread of the process begins or
+ * ends. Called there, mrti_disconnect, mrti_close and mrti_ambassador_free wait for the callback in progress, but
+ * the release function is called later by another thread, once this one has ended or when the ambassador is
+ * connected or freed; mrti_connect fails with RTIinternalError.
+ *
  * If a callback calls `exit`, that callback never returns and nothing can wait for it: on its thread
  * mrti_ambassador_free then returns at once, the functions that can fail do so with
  * CallNotAllowedFromWithinCallback, and the release function may never be called.

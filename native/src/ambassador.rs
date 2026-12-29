@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
-use crate::ending::{delivering, process_is_ending};
+use crate::ending::{delivering, process_is_ending, threads_stand_still};
 use crate::link::NetworkLink;
 use crate::registry::Registry;
 use crate::waiting::{Awaited, Callbacks, Connection, Taken, Turn, Wait};
@@ -237,6 +237,9 @@ impl Ambassador {
                 RtiError::internal("the callback in progress of the last connection waits for this one")
             })
         };
+        if threads_stand_still() {
+            return Err(RtiError::internal("the calling thread is ending: no thread can begin meanwhile"));
+        }
         let _turn = self.turn.take().ok_or_else(circle)?;
         // A connected ambassador refuses at once (4.2.5): there is nothing to wait for.
         connected().map_or(Ok(()), Err)?;
@@ -292,6 +295,13 @@ impl Ambassador {
         while !self.finish() && !self.leave() {}
     }
 
+    /// The part of [`Ambassador::end`] after which no callback comes any more, for a thread that has another one
+    /// do the rest later.
+    pub fn end_callbacks(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+        self.silence();
+    }
+
     /// Disconnect (4.3). Afterwards the receiver of the callbacks is gone.
     pub fn disconnect(&self) -> RtiResult<()> {
         if self.within_callback() {
@@ -315,6 +325,12 @@ impl Ambassador {
     }
 
     fn close_in(&self, mut turn: Option<Taken>) {
+        if threads_stand_still() {
+            // The client would wait for the end of its thread. It does so at its next Connect or when it is
+            // released, on another thread.
+            self.silence();
+            return self.cut();
+        }
         loop {
             if turn.is_some() && self.finish() {
                 return;
@@ -354,13 +370,28 @@ impl Ambassador {
         self.mute();
         let left = self.callbacks.order_close();
         if left {
-            if let Some(link) = self.opened.link() {
-                link.close();
-            }
-            // The client notices: services fail with NotConnected from here on.
-            let _ = self.rti.is_connected();
+            self.cut();
         }
         left
+    }
+
+    /// Closes the link behind the back of the client, which waits for nothing then.
+    fn cut(&self) {
+        if let Some(link) = self.opened.link() {
+            link.close();
+        }
+        // The client notices: services fail with NotConnected from here on.
+        let _ = self.rti.is_connected();
+    }
+
+    /// Stops the callbacks and waits for the one in progress, except in a circle.
+    fn silence(&self) {
+        let (_, callback) = self.mute();
+        if let Some(number) = callback
+            && let Some(_wait) = Wait::begin(Awaited::Callback(Arc::clone(&self.callbacks), number))
+        {
+            self.callbacks.wait(number);
+        }
     }
 
     /// Stops the callbacks of the connections, which are about to end. Returns the connections, and the number

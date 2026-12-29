@@ -12,7 +12,8 @@
 //!   function is called, and the release function calls nothing of this library.
 //!
 //! A thread that has called `exit` can no longer use the client itself once its thread-local data is
-//! gone (see [`crate::ending`]): another thread then does the work of the call, while this one waits.
+//! gone (see [`crate::ending`]): another thread then does the work of the call, while this one waits. Not on
+//! Windows, where that thread would not begin: the client does without that data as far as it can.
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]
 
@@ -20,6 +21,7 @@ use std::any::Any;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -35,7 +37,7 @@ use prost::bytes::{Buf, BufMut, Bytes};
 
 use crate::ambassador::{AMBASSADORS, Ambassador, Script, Source};
 use crate::embedded::{self, EMBEDDED, is_shared, shared};
-use crate::ending::{delivering, hold_back, thread_data_is_gone};
+use crate::ending::{delivering, hold_back, thread_data_is_gone, threads_stand_still};
 use crate::link::end_connections;
 use crate::pieces::{LENT_FROM, Pieces};
 use crate::registry::in_child;
@@ -173,7 +175,11 @@ fn aside(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> 
 
 /// Runs the body of a function where the client can run; a panic is the error of the result.
 fn run(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> {
-    if thread_data_is_gone() { aside(body) } else { catch_unwind(AssertUnwindSafe(body)) }
+    if thread_data_is_gone() && !threads_stand_still() {
+        aside(body)
+    } else {
+        catch_unwind(AssertUnwindSafe(body))
+    }
 }
 
 /// Runs the body of a function; an error or a panic becomes the failure of the caller.
@@ -439,6 +445,14 @@ pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
         });
     }
     let within = ambassador.within_callback();
+    if threads_stand_still() {
+        // The other thread begins once this one has ended. Without it, the process is ending.
+        let later = Arc::clone(&ambassador);
+        if thread::Builder::new().spawn(move || later.end()).is_ok() && !within {
+            quietly(|| ambassador.end_callbacks());
+        }
+        return;
+    }
     let callback = ambassador.callback_in_progress();
     if let Ok(thread) = thread::Builder::new().spawn(move || ambassador.end())
         && !within
@@ -808,7 +822,9 @@ pub extern "C" fn mrti_embedded_free(embedded: i64) {
     let Some(rti) = EMBEDDED.remove(embedded) else { return };
     if !thread_data_is_gone() {
         quietly(|| drop(rti));
-    } else if let Ok(thread) = thread::Builder::new().spawn(move || drop(rti)) {
+    } else if let Ok(thread) = thread::Builder::new().spawn(move || drop(rti))
+        && !threads_stand_still()
+    {
         let _ = thread.join();
     }
 }

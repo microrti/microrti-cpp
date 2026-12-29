@@ -171,6 +171,11 @@ In short; every choice, with its clause, its reason and its test, is in
   after that: too late for a Resign of its own.
 * A child process made by `fork` has none of the threads of the library. It must not use the library, except to
   destroy the RTI ambassadors it has a copy of: that and its end by `exit` leave the connections of the parent alone.
+* While Windows destroys the `thread_local` objects of a thread, no other thread of the process begins or ends. The
+  destructor of an RTI ambassador, `microrti::closeConnection` and Disconnect wait there for the callback in progress
+  as they do elsewhere, and the rest of the end of the connection comes after the end of the thread; Connect fails with
+  `RTIinternalError`. A callback in progress that ends a connection itself, or joins a thread, would wait for the
+  destructor that waits for it: end the connection before the end of the thread then.
 * Callbacks in progress on several threads that end the connection of each other's ambassador, or disable each
   other's callbacks, do not wait for each other in a circle: the last to call returns while the callback of the
   other ambassador is still in progress. The federate ambassador of that one must live until its callback returns.

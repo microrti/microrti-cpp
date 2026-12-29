@@ -25,6 +25,8 @@
 #include <RTI/RTI1516.h>
 #include <RTI/time/HLAfloat64Interval.h>
 
+#include <MicroRTI/Ambassador.h>
+
 #include "core/system.h"
 
 // Two separate questions: with a sanitizer, a header of GCC defines a __has_feature that always says no.
@@ -116,6 +118,18 @@ namespace
       return federate;
    }
 
+   // What a thread that is ending does now: nobody else can tell when it does not end.
+   std::atomic<char const*> step{"nothing of the test"};
+
+   // Says so when it takes too long, before the time limit of the test ends the process without a word.
+   void watchSteps()
+   {
+      std::thread([] {
+         std::this_thread::sleep_for(2 * patience);
+         fail(std::string("the thread does not end: ") + step.load());
+      }).detach();
+   }
+
    // A federate that resigns by itself when it is destroyed, with the static objects of the program.
    struct Resigning
    {
@@ -131,8 +145,11 @@ namespace
             return;
          }
          try {
+            step = "Resign Federation Execution";
             rti->resignFederationExecution(NO_ACTION);
+            step = "Disconnect";
             rti->disconnect();
+            step = "the destructor of the ambassador, after Disconnect";
          } catch (Exception const& error) {
             std::wcerr << L"the destructor of the federate cannot resign: " << error.name() << L": " << error.what()
                        << std::endl;
@@ -150,6 +167,45 @@ namespace
    // thread is gone.
    thread_local std::unique_ptr<RTIambassador> ofThread;
    thread_local Resigning resigningOfThread{nullptr};
+
+   // Ends its connection, and tries to connect again. Windows lets no other thread begin at that moment.
+   struct Closing
+   {
+      std::unique_ptr<RTIambassador> rti;
+      std::wstring address;
+
+      ~Closing()
+      {
+         if (rti == nullptr) {
+            return;
+         }
+         try {
+            step = "closeConnection";
+            microrti::closeConnection(*rti);
+            step = "a service after closeConnection";
+            try {
+               rti->getFederateHandle(L"leaver");
+               fail("a service without a connection");
+            } catch (NotConnected const&) {
+            }
+            step = "Connect";
+#ifdef _WIN32
+            try {
+               connect(*rti, receiver(), HLA_IMMEDIATE, address);
+               fail("a Connect that begins no thread");
+            } catch (RTIinternalError const&) {
+            }
+#else
+            connect(*rti, receiver(), HLA_IMMEDIATE, address);
+#endif
+            step = "the destructor of the ambassador, after Connect";
+         } catch (Exception const& error) {
+            std::wcerr << error.name() << L": " << error.what() << std::endl;
+            fail(std::string("at the end of the thread: ") + step.load());
+         }
+      }
+   };
+   thread_local Closing closingOfThread{nullptr, std::wstring()};
 
 #ifndef _WIN32
    // A process that forks another one, which ends by `exit` with the static objects it has a copy of.
@@ -206,14 +262,20 @@ namespace
          enter(*ofThread, receiver(), HLA_IMMEDIATE, address);
          std::exit(STATUS);
       }
-      if (scenario == "thread-local-thread" || scenario == "thread-local-resign") {
-         bool const resigns = scenario == "thread-local-resign";
+      if (scenario == "thread-local-thread" || scenario == "thread-local-resign" ||
+          scenario == "thread-local-close") {
+         watchSteps();
          std::thread([&] {
             std::unique_ptr<RTIambassador> made = factory.createRTIambassador();
-            std::unique_ptr<RTIambassador>& kept = resigns ? resigningOfThread.rti : ofThread;
+            closingOfThread.address = address;
+            std::unique_ptr<RTIambassador>& kept = scenario == "thread-local-resign"  ? resigningOfThread.rti
+                                                   : scenario == "thread-local-close" ? closingOfThread.rti
+                                                                                      : ofThread;
             kept = std::move(made);
             enter(*kept, receiver(), HLA_IMMEDIATE, address);
+            step = "the destructor of the ambassador";
          }).join();
+         step = "nothing: it has ended";
          // Gone with its thread, not with the process.
          std::unique_ptr<RTIambassador> const next = factory.createRTIambassador();
          auto const end = std::chrono::steady_clock::now() + patience;
