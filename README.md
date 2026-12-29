@@ -207,7 +207,8 @@ In short; every choice, with its clause, its reason and its test, is in
 * Windows lets no thread end while `FreeLibrary` destroys the static objects of the DLL it unloads. The destructor of
   an RTI ambassador connected in the immediate model waits for a thread, and may then wait for ever; so may the one of
   a `microrti::EmbeddedRti`, whatever the model and also once the connections to it have ended. Before unloading a DLL,
-  end the connections of its RTI ambassadors and destroy every `EmbeddedRti` it keeps.
+  end the connections of its RTI ambassadors, then destroy every `EmbeddedRti` it keeps and the ambassadors made by
+  its `createRTIambassador`, which keep that RTI alive.
 
 ## Building
 
