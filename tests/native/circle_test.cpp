@@ -742,7 +742,9 @@ TEST_CASE("a Connect or an end that is done with the last callback closes no cir
          Ambassador other(newMock());
          receiver.during = [&](std::string const&) {
             inCallback = true;
-            outcome = closes ? other.close() : other.connect(MRTI_IMMEDIATE, next);
+            // An object of its own: the thread of the test uses `other` meanwhile.
+            Rti here(other.id);
+            outcome = closes ? here.close() : here.connect(MRTI_IMMEDIATE, next);
             grace();
             inCallback = false;
             return std::string();
