@@ -22,6 +22,8 @@ microrti-client = { version = "0.8.1", features = ["fedpro", "embedded", "test-u
 microrti-proto = "0.8.1"
 # The version `microrti-proto` generates its messages for.
 prost = "0.14"
+# What the client runs on: only its data of each thread matters here (see `src/ending.rs`).
+tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 
 [lints.rust]
 # A C interface takes and returns pointers: `src/ffi.rs` is the only file that may use `unsafe`.

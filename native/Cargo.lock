@@ -600,6 +600,7 @@ dependencies = [
  "microrti-client",
  "microrti-proto",
  "prost",
+ "tokio",
 ]
 
 [[package]]

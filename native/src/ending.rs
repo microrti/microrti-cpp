@@ -5,6 +5,10 @@
 //! static RTI ambassador is an ordinary way to write a federate, so its last calls must work: `ffi` has
 //! another thread carry them out when [`thread_data_is_gone`].
 //!
+//! The same is true of an RTI ambassador in a `thread_local` variable of C++, at the end of its thread. Linux
+//! destroys the data of a thread piece by piece, last made first, whatever the language: what the client
+//! uses could go before the ambassador, and what tells it after. [`Sentinel`] sees to the order.
+//!
 //! The very last step of the process is [`crate::link::end_connections`]. From then on the other threads must
 //! not see their connections end, only the process: [`hold_back`] keeps them.
 
@@ -13,7 +17,25 @@ use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use tokio::runtime::Handle;
+use tokio::sync::oneshot;
+
+/// The first thing destroyed of what the core has on a thread.
 struct Sentinel;
+
+impl Sentinel {
+    /// Has Tokio, on which the client waits for the network, make its data of this thread before this one:
+    /// there are two pieces with a destructor, for the runtime and for a thread that waits.
+    fn last() -> Self {
+        // Not on a thread of a runtime, which may not wait, and has them.
+        if Handle::try_current().is_err() {
+            let (sender, receiver) = oneshot::channel();
+            let _ = sender.send(());
+            let _ = receiver.blocking_recv();
+        }
+        Sentinel
+    }
+}
 
 impl Drop for Sentinel {
     fn drop(&mut self) {
@@ -22,14 +44,14 @@ impl Drop for Sentinel {
 }
 
 thread_local! {
-    static ALIVE: Sentinel = const { Sentinel };
+    static ALIVE: Sentinel = Sentinel::last();
     /// How many callbacks the thread is delivering, one inside the other. No destructor: this one can be
     /// read until the thread is no more.
     static DELIVERING: Cell<u32> = const { Cell::new(0) };
 }
 
-/// True once the thread-local data of this thread was destroyed: the process is ending, this thread called
-/// `exit`. Every thread that enters the core asks, which is what makes the answer right later.
+/// True once the thread-local data of this thread was destroyed: the thread is ending, or it called `exit`.
+/// Every thread that enters the core asks, which is what makes the answer right later.
 pub fn thread_data_is_gone() -> bool {
     ALIVE.try_with(|_| ()).is_err()
 }

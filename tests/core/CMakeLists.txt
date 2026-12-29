@@ -56,7 +56,9 @@ endif ()
 target_compile_definitions(core_exit_program PRIVATE
    MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
-set(scenarios local leaked static namespace callback-evoked callback-immediate threads)
+set(scenarios
+   local leaked static namespace thread-local thread-local-thread thread-local-resign
+   callback-evoked callback-immediate threads)
 if (UNIX)
    list(APPEND scenarios fork)
 endif ()

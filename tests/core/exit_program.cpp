@@ -115,7 +115,7 @@ namespace
             rti->resignFederationExecution(NO_ACTION);
             rti->disconnect();
          } catch (Exception const& error) {
-            std::wcerr << L"the static federate cannot resign: " << error.name() << L": " << error.what()
+            std::wcerr << L"the destructor of the federate cannot resign: " << error.name() << L": " << error.what()
                        << std::endl;
             std::_Exit(CHECK_FAILED);
          }
@@ -125,6 +125,12 @@ namespace
    // Destroyed after everything the library registers when it is first used, unless the library is in the
    // program itself on macOS (see src/core/process_end.cpp).
    Resigning late{nullptr};
+
+   // Destroyed with the data of their thread. The library is first used before them: on Linux they are then
+   // destroyed after what the library uses for the network, and before what tells the library that its data of the
+   // thread is gone.
+   thread_local std::unique_ptr<RTIambassador> ofThread;
+   thread_local Resigning resigningOfThread{nullptr};
 
 #ifndef _WIN32
    // A process that forks another one, which ends by `exit` with the static objects it has a copy of.
@@ -170,6 +176,34 @@ namespace
          static Resigning federate(factory.createRTIambassador());
          enter(*federate.rti, receiver(), HLA_IMMEDIATE, address);
          std::exit(STATUS);
+      }
+      if (scenario == "thread-local") {
+         std::unique_ptr<RTIambassador> made = factory.createRTIambassador();
+         ofThread = std::move(made);
+         enter(*ofThread, receiver(), HLA_IMMEDIATE, address);
+         std::exit(STATUS);
+      }
+      if (scenario == "thread-local-thread" || scenario == "thread-local-resign") {
+         bool const resigns = scenario == "thread-local-resign";
+         std::thread([&] {
+            std::unique_ptr<RTIambassador> made = factory.createRTIambassador();
+            std::unique_ptr<RTIambassador>& kept = resigns ? resigningOfThread.rti : ofThread;
+            kept = std::move(made);
+            enter(*kept, receiver(), HLA_IMMEDIATE, address);
+         }).join();
+         // Gone with its thread, not with the process.
+         std::unique_ptr<RTIambassador> const next = factory.createRTIambassador();
+         auto const end = std::chrono::steady_clock::now() + patience;
+         while (std::chrono::steady_clock::now() < end) {
+            try {
+               enter(*next, receiver(), HLA_IMMEDIATE, address);
+               return STATUS;
+            } catch (FederateNameAlreadyInUse const&) {
+               next->disconnect();
+               std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+         }
+         fail("the federate of the thread is still joined");
       }
 #ifndef _WIN32
       if (scenario == "fork") {
