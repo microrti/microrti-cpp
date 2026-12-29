@@ -4,6 +4,7 @@
 // itself again as that federate, and returns 0 when the federate has left the federation execution with its
 // process. It returns 77, for ctest to say "skipped", when there is no server (see Server::binary).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -15,7 +16,9 @@
 #include <thread>
 
 #ifndef _WIN32
+#include <csignal>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #include <RTI/NullFederateAmbassador.h>
@@ -123,6 +126,43 @@ namespace
    // program itself on macOS (see src/core/process_end.cpp).
    Resigning late{nullptr};
 
+#ifndef _WIN32
+   // A process that forks another one, which ends by `exit` with the static objects it has a copy of.
+   int fork(RTIambassador& rti)
+   {
+      using Clock = std::chrono::steady_clock;
+      Clock::duration quickest = Clock::duration::max();
+      // One of them at least does not wait for a loaded machine.
+      for (int i = 0; i < 5; ++i) {
+         auto const start = Clock::now();
+         pid_t const child = ::fork();
+         if (child == 0) {
+            std::exit(STATUS);
+         }
+         int status = 0;
+         pid_t ended = 0;
+         while ((ended = ::waitpid(child, &status, WNOHANG)) == 0 && Clock::now() - start < patience) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+         }
+         if (ended != child) {
+            ::kill(child, SIGKILL);
+            fail("the child does not end");
+         }
+         if (!WIFEXITED(status) || WEXITSTATUS(status) != STATUS) {
+            fail("the child ended with another status");
+         }
+         quickest = std::min(quickest, Clock::now() - start);
+      }
+      // The child has no connection to end: it does not take the two seconds this may last.
+      if (quickest >= std::chrono::seconds(1)) {
+         fail("the child waited");
+      }
+      // The connection of the parent goes on.
+      rti.getFederateHandle(L"leaver");
+      return STATUS;
+   }
+#endif
+
    int leave(std::string const& scenario, std::wstring const& address)
    {
       RTIambassadorFactory factory;
@@ -131,6 +171,33 @@ namespace
          enter(*federate.rti, receiver(), HLA_IMMEDIATE, address);
          std::exit(STATUS);
       }
+#ifndef _WIN32
+      if (scenario == "fork") {
+         // One the child destroys, whose thread it does not have, one that resigns there, and one nobody destroys.
+         static std::unique_ptr<RTIambassador> const destroyed = factory.createRTIambassador();
+         connect(*destroyed, receiver(), HLA_IMMEDIATE, address);
+         static pid_t const parent = ::getpid();
+         static struct AtTheEnd
+         {
+            RTIambassador* rti = nullptr;
+
+            ~AtTheEnd()
+            {
+               if (::getpid() != parent) {
+                  try {
+                     rti->resignFederationExecution(NO_ACTION);
+                     fail("the child resigned the federate of its parent");
+                  } catch (RTIinternalError const&) {
+                  }
+               }
+            }
+         } resigns;
+         static RTIambassador* const shared = factory.createRTIambassador().release();
+         resigns.rti = shared;
+         enter(*shared, receiver(), HLA_EVOKED, address);
+         return fork(*shared);
+      }
+#endif
       std::unique_ptr<RTIambassador> const rti = factory.createRTIambassador();
       if (scenario == "namespace") {
          late.rti = factory.createRTIambassador();

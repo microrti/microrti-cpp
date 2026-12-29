@@ -542,7 +542,7 @@ pub unsafe extern "C" fn mrti_connect(
     unsafe {
         guard(failure, move || {
             let sink = sink;
-            let ambassador = AMBASSADORS.get(ambassador)?;
+            let ambassador = AMBASSADORS.get_own(ambassador)?;
             if sink.deliver.is_none() {
                 return Err(RtiError::internal("the receiver of the callbacks is missing"));
             }
@@ -580,7 +580,7 @@ pub unsafe extern "C" fn mrti_connect(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mrti_disconnect(ambassador: i64, failure: *mut Buffer) -> i32 {
     // SAFETY: promised by the caller.
-    unsafe { guard(failure, || AMBASSADORS.get(ambassador)?.disconnect()) }
+    unsafe { guard(failure, || AMBASSADORS.get_own(ambassador)?.disconnect()) }
 }
 
 /// `mrti_close`
@@ -589,7 +589,7 @@ pub unsafe extern "C" fn mrti_close(ambassador: i64, failure: *mut Buffer) -> i3
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
-            AMBASSADORS.get(ambassador)?.close();
+            AMBASSADORS.get_own(ambassador)?.close();
             Ok(())
         })
     }
@@ -620,7 +620,7 @@ pub unsafe extern "C" fn mrti_join(
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
-            let ambassador = AMBASSADORS.get(ambassador)?;
+            let ambassador = AMBASSADORS.get_own(ambassador)?;
             let federate_name = optional_text(federate_name.optional(), "the federate name")?;
             let federate_type = text(federate_type.optional(), "the federate type")?;
             let federation_name = text(federation_name.optional(), "the federation execution name")?;
@@ -650,7 +650,7 @@ pub unsafe extern "C" fn mrti_resign(ambassador: i64, action: i32, failure: *mut
     unsafe {
         guard(failure, || {
             let action = ResignAction::try_from(action)?;
-            AMBASSADORS.get(ambassador)?.resign(action)
+            AMBASSADORS.get_own(ambassador)?.resign(action)
         })
     }
 }

@@ -57,6 +57,9 @@ target_compile_definitions(core_exit_program PRIVATE
    MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
 set(scenarios local leaked static namespace callback-evoked callback-immediate threads)
+if (UNIX)
+   list(APPEND scenarios fork)
+endif ()
 if (APPLE AND NOT BUILD_SHARED_LIBS)
    # A limit of static libraries there: see src/core/process_end.cpp.
    list(REMOVE_ITEM scenarios namespace)

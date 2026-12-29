@@ -4,11 +4,13 @@
 //! federate stays joined for minutes, and holds back the time of the others if it was regulating. A process
 //! that ends therefore closes the sessions still open: the RTI then resigns the federates at once, with
 //! their automatic resign directive. An RTI inside the process ends with it.
+//!
+//! A process made by `fork` ends without touching the connections of its parent, which go on.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{process, thread};
 
 use microrti_client::proto::{CallRequest, CallResponse, CallbackResponse};
 use microrti_client::{ConfigurationUsage, LinkCallback, LinkError, LinkState, RtiLink};
@@ -21,8 +23,12 @@ pub struct NetworkLink {
     closing: AtomicBool,
     /// Set once the link is closed: the RTI was told, or could not be.
     closed: Over,
+    /// The process that opened it.
+    process: u32,
 }
 
+/// The process that opened a link last; zero before.
+static OPENED_BY: AtomicU32 = AtomicU32::new(0);
 static OPEN: Mutex<Vec<Weak<NetworkLink>>> = Mutex::new(Vec::new());
 
 /// What [`end_connections`] closed. The last owner of a link stops its threads, which a thread that has
@@ -32,8 +38,12 @@ static CLOSED: OnceLock<Vec<Arc<NetworkLink>>> = OnceLock::new();
 impl NetworkLink {
     /// Takes over a link just opened.
     pub fn new(link: Arc<dyn RtiLink>) -> Result<Arc<Self>, LinkError> {
-        let network =
-            Arc::new(NetworkLink { link, closing: AtomicBool::new(false), closed: Over::default() });
+        let network = Arc::new(NetworkLink {
+            link,
+            closing: AtomicBool::new(false),
+            closed: Over::default(),
+            process: process::id(),
+        });
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         if process_is_ending() {
             drop(open);
@@ -42,6 +52,7 @@ impl NetworkLink {
         }
         open.retain(|link| link.strong_count() > 0);
         open.push(Arc::downgrade(&network));
+        OPENED_BY.store(network.process, Ordering::SeqCst);
         Ok(network)
     }
 }
@@ -89,9 +100,20 @@ impl RtiLink for NetworkLink {
 ///
 /// Without such a connection this does nothing at all.
 pub fn end_connections(limit: Duration) {
+    end_connections_of(process::id(), limit);
+}
+
+fn end_connections_of(process: u32, limit: Duration) {
+    // Before the lock, which a thread of the parent may have held during `fork`.
+    if OPENED_BY.load(Ordering::SeqCst) != process {
+        return;
+    }
     let links = {
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-        let links: Vec<_> = open.drain(..).filter_map(|link| link.upgrade()).collect();
+        let links: Vec<_> =
+            open.iter().filter_map(Weak::upgrade).filter(|link| link.process == process).collect();
+        // The links of the parent are not for this process to drop.
+        open.retain(|link| !links.iter().any(|closed| std::ptr::eq(link.as_ptr(), Arc::as_ptr(closed))));
         if links.is_empty() {
             return;
         }
@@ -214,6 +236,11 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             soon.set();
         });
+
+        // A process made by `fork` ends: nothing of it is seen here.
+        end_connections_of(process::id() + 1, Duration::from_secs(60));
+        assert!(!process_is_ending(), "the links belong to another process");
+        assert!(!mock.is_closed());
 
         // All are closed at the same time, for no longer than the limit.
         let start = Instant::now();
