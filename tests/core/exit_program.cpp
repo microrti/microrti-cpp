@@ -36,6 +36,23 @@
 #if defined(__SANITIZE_THREAD__) && !defined(TESTS_THREAD_SANITIZER)
 #define TESTS_THREAD_SANITIZER
 #endif
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define TESTS_ADDRESS_SANITIZER
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) && !defined(TESTS_ADDRESS_SANITIZER)
+#define TESTS_ADDRESS_SANITIZER
+#endif
+#if defined(TESTS_ADDRESS_SANITIZER) && !defined(_WIN32)
+// A process made by `fork` has a copy of what the threads of its parent hold, and not these threads: what they
+// alone refer to looks like a leak there. The leaks of the parent are looked for.
+static bool madeByFork = false;
+extern "C" __attribute__((visibility("default"), used)) int __lsan_is_turned_off()
+{
+   return madeByFork ? 1 : 0;
+}
+#endif
 #ifdef TESTS_THREAD_SANITIZER
 // These processes leave threads behind on purpose. The report of that, inside `exit`, can also block for ever.
 extern "C" __attribute__((visibility("default"), used)) char const* __tsan_default_options()
@@ -145,6 +162,9 @@ namespace
          auto const start = Clock::now();
          pid_t const child = ::fork();
          if (child == 0) {
+#ifdef TESTS_ADDRESS_SANITIZER
+            madeByFork = true;
+#endif
             std::exit(STATUS);
          }
          int status = 0;
