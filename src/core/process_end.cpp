@@ -8,7 +8,9 @@
 // That moment is the end of the list of functions `exit` calls, which are called last registered first.
 //
 // * Linux and other ELF systems: a function of the section .fini_array runs after the whole list, in a shared
-//   library as in a static one.
+//   library as in a static one. The GNU C library destroys the objects of a shared library loaded with the program
+//   later still, from a function of that same section of the library: when this library is linked into that one, the
+//   priority puts closeConnections after it.
 // * macOS: such a function is itself an entry of that list, registered when the library is initialized: before
 //   the program, for a shared library. The objects of a static library are initialized after those of the
 //   program that are linked before it: a namespace-scope object of these is destroyed after this, unless its
@@ -49,7 +51,8 @@ namespace
       mrti_end_connections(LIMIT);
    }
 #else
-   __attribute__((destructor)) void closeConnections()
+   // 101 is the first priority left to programs, whose function is called last.
+   __attribute__((destructor(101))) void closeConnections()
    {
       mrti_end_connections(LIMIT);
    }

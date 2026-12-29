@@ -99,6 +99,10 @@ foreach (rti embedded network)
       # destroyed.
       list(APPEND cases evoking:evoked abrupt:immediate abrupt:evoked callback:immediate)
    endif ()
+   if (rti STREQUAL "network" AND APPLE AND NOT BUILD_SHARED_LIBS)
+      # The same limit as above.
+      list(FILTER cases EXCLUDE REGEX "^services:")
+   endif ()
    foreach (case IN LISTS cases)
       string(REPLACE ":" ";" case "${case}")
       list(GET case 0 scenario)
