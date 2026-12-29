@@ -389,6 +389,47 @@ TEST_CASE("an evoke function and a Connect that would close a circle do not wait
    CHECK(first.count() == 1);
 }
 
+TEST_CASE("Connect on a connected ambassador says so in a circle too")
+{
+   std::string again = "not done";
+   std::string ended = "not done";
+   Signal oneDone;
+   Signal twoDone;
+   Receiver third;
+   Receiver first;
+   Receiver second;
+   Ambassador one(newMock());
+   Ambassador two(newMock());
+   first.during = [&](std::string const&) {
+      require(second.waitFor(1), "the other callback");
+      grace();
+      again = Rti(two.id).connect(MRTI_IMMEDIATE, third);
+      oneDone.set();
+      return std::string();
+   };
+   second.during = [&](std::string const&) {
+      if (second.count() == 1) {
+         require(first.waitFor(1), "the other callback");
+         ended = Rti(one.id).disconnect();
+         twoDone.set();
+      }
+      return std::string();
+   };
+   REQUIRE(one.connect(MRTI_IMMEDIATE, first) == "");
+   REQUIRE(two.connect(MRTI_IMMEDIATE, second) == "");
+   REQUIRE(one.push(federationSaved) == "");
+   REQUIRE(two.push(federationSaved) == "");
+   require(oneDone.wait(), "a Connect inside a callback");
+   require(twoDone.wait(), "a disconnect inside a callback");
+   CHECK(again == "AlreadyConnected");
+   CHECK(ended == "");
+   CHECK(third.released() == 1);
+   // The connection goes on, with the receiver it had.
+   REQUIRE(two.push(federationSaved) == "");
+   CHECK(second.waitFor(2));
+   CHECK(third.count() == 0);
+}
+
 TEST_CASE("the callback that is waited for may be evoked by the one that waits")
 {
    // The callback of `one` evokes `two`, whose callback closes `three`, whose callback closes `one`.

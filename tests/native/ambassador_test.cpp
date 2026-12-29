@@ -717,6 +717,21 @@ TEST_CASE("within a callback six services are refused and the others work, in bo
    CHECK((receiver.callbacks()[0].thread == std::this_thread::get_id()) == (model == MRTI_EVOKED));
 }
 
+TEST_CASE("Connect before a loss was told does not replace the Connection Lost")
+{
+   Receiver receiver;
+   Receiver second;
+   Ambassador rti(newMock());
+   Buffer failure;
+   REQUIRE(rti.connect(MRTI_EVOKED, receiver) == "");
+   REQUIRE(mrti_mock_lose_connection(rti.id, lend("cable cut"), failure) == MRTI_OK);
+   CHECK(rti.connect(MRTI_EVOKED, second) == "AlreadyConnected");
+   CHECK(second.released() == 1);
+   CHECK(rti.evokeMultiple(0, 60) == "");
+   REQUIRE(receiver.count() == 1);
+   CHECK(alternative(receiver.callbacks()[0].request) == connectionLost);
+}
+
 TEST_CASE("a connection that is lost is told once, and keeps its context until the ambassador is done with it")
 {
    for (int32_t const model : {MRTI_EVOKED, MRTI_IMMEDIATE}) {

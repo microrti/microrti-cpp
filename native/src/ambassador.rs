@@ -18,9 +18,9 @@ use microrti_client::proto::{
 };
 use microrti_client::testing::MockLink;
 use microrti_client::{
-    CallbackModel, ConfigurationResult, Credentials, FederateInternalError, FomModule, LinkError,
-    LinkFactory, RawJoinResult, ResignAction, RtiAmbassador, RtiConfiguration, RtiError, RtiLink, RtiResult,
-    global_connectors,
+    CallbackModel, ConfigurationResult, Credentials, ExceptionKind, FederateInternalError, FomModule,
+    LinkError, LinkFactory, RawJoinResult, ResignAction, RtiAmbassador, RtiConfiguration, RtiError, RtiLink,
+    RtiResult, global_connectors,
 };
 
 /// The RTI ambassadors the C++ side holds.
@@ -188,8 +188,15 @@ impl Ambassador {
             // For the client to refuse (12.8).
             return self.rti.connect_raw(|_| Ok(()), model, configuration, credentials);
         }
-        let circle =
-            || RtiError::internal("the callback in progress of the last connection waits for this one");
+        // A connected ambassador refuses, whoever waits for whom (4.2.5). Asked only in a circle: to ask takes
+        // note of a loss, and a Connect that succeeds after that would do away with its Connection Lost.
+        let circle = || {
+            if self.rti.is_connected() {
+                RtiError::new(ExceptionKind::AlreadyConnected, "this RTI ambassador is already connected")
+            } else {
+                RtiError::internal("the callback in progress of the last connection waits for this one")
+            }
+        };
         let _turn = self.turn().ok_or_else(circle)?;
         // For the callback in progress of a connection that was lost. Those of the new one may begin before
         // Connect has returned: nobody waits for them here.
