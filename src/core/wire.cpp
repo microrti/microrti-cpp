@@ -103,6 +103,17 @@ namespace microrti
          }
       }
 
+      void Writer::lentOctets(int field, Octets value)
+      {
+         if (value.size < LENT_FROM) {
+            octets(field, value);
+            return;
+         }
+         tag(field, LENGTH_DELIMITED);
+         varint(value.size);
+         _lent.push_back(Lent{_octets.size() - _first, value});
+      }
+
       void Writer::presentText(int field, std::wstring const& value)
       {
          std::string const utf8 = toUtf8(value);
@@ -127,9 +138,18 @@ namespace microrti
 
       void Writer::end(std::size_t mark)
       {
-         std::uint64_t length = _octets.size() - _first - mark;
+         std::size_t const content = _octets.size() - _first - mark;
+         std::uint64_t length = content;
+         auto inside = _lent.end();
+         while (inside != _lent.begin() && (inside - 1)->before > mark) {
+            --inside;
+            length += inside->value.size;
+         }
          std::size_t const more = varintSize(length) - 1;
-         if (more <= _first && mark < length) {
+         for (; inside != _lent.end(); ++inside) {
+            inside->before += more;
+         }
+         if (more <= _first && mark < content) {
             // What is before the content is shorter than the content, most often by far: that is what moves.
             std::memmove(&_octets[_first - more], &_octets[_first], mark);
             _first -= more;
@@ -144,6 +164,23 @@ namespace microrti
          _octets[position] = static_cast<unsigned char>(length);
       }
 
+      std::vector<mrti_bytes> Writer::pieces() const
+      {
+         std::vector<mrti_bytes> pieces;
+         if (!_lent.empty()) {
+            pieces.reserve(2 * _lent.size() + 1);
+            Octets const written = content();
+            std::size_t from = 0;
+            for (Lent const& lent : _lent) {
+               pieces.push_back(mrti_bytes{written.data + from, lent.before - from});
+               pieces.push_back(mrti_bytes{lent.value.data, lent.value.size});
+               from = lent.before;
+            }
+            pieces.push_back(mrti_bytes{written.data + from, written.size - from});
+         }
+         return pieces;
+      }
+
       // ---- Reader ----
 
       Reader::Reader(Octets message) : _position(message.data), _end(message.data)
@@ -153,10 +190,30 @@ namespace microrti
          }
       }
 
+      Reader::Reader(mrti_bytes const* pieces, std::size_t count) : _next(pieces)
+      {
+         for (std::size_t i = 0; i < count; ++i) {
+            _beyond += pieces[i].length;
+         }
+         settle();
+      }
+
+      void Reader::nextPiece()
+      {
+         do {
+            mrti_bytes const piece = *_next++;
+            std::size_t const here = piece.length < _beyond ? piece.length : _beyond;
+            _position = piece.data;
+            _end = piece.data + here;
+            _beyond -= here;
+         } while (_position == _end && _beyond != 0);
+      }
+
       std::uint64_t Reader::varint()
       {
          std::uint64_t value = 0;
          for (unsigned shift = 0; shift < 64; shift += 7) {
+            settle();
             if (_position == _end) {
                throw WireError("truncated varint");
             }
@@ -171,7 +228,7 @@ namespace microrti
 
       int Reader::next()
       {
-         if (_position == _end) {
+         if (remaining() == 0) {
             return 0;
          }
          std::uint64_t const tag = varint();
@@ -194,18 +251,26 @@ namespace microrti
       std::size_t Reader::length()
       {
          std::uint64_t const length = varint();
-         if (length > static_cast<std::uint64_t>(_end - _position)) {
+         if (length > remaining()) {
             throw WireError("a field of " + std::to_string(length) + " octets runs past the end of its message");
          }
          return static_cast<std::size_t>(length);
       }
 
-      void Reader::advance(std::size_t count)
+      Octets Reader::take(std::size_t count)
       {
-         if (static_cast<std::size_t>(_end - _position) < count) {
+         if (remaining() < count) {
             throw WireError("truncated field");
          }
+         if (count != 0) {
+            settle();
+         }
+         if (static_cast<std::size_t>(_end - _position) < count) {
+            throw WireError("a value of " + std::to_string(count) + " octets is cut in two");
+         }
+         Octets const value(_position, count);
          _position += count;
+         return value;
       }
 
       bool Reader::boolean()
@@ -230,8 +295,7 @@ namespace microrti
       double Reader::float64()
       {
          expect(FIXED64, "a double");
-         unsigned char const* const first = _position;
-         advance(8);
+         unsigned char const* const first = take(8).data;
          std::uint64_t bits = 0;
          for (int i = 7; i >= 0; --i) {
             bits = (bits << 8) | first[i];
@@ -245,10 +309,7 @@ namespace microrti
       Octets Reader::octets()
       {
          expect(LENGTH_DELIMITED, "octets");
-         std::size_t const size = length();
-         Octets const value(_position, size);
-         _position += size;
-         return value;
+         return take(length());
       }
 
       std::wstring Reader::text()
@@ -259,7 +320,28 @@ namespace microrti
 
       Reader Reader::message()
       {
-         return Reader(octets());
+         expect(LENGTH_DELIMITED, "a message");
+         std::size_t const size = length();
+         Reader nested = *this;
+         std::size_t const here = static_cast<std::size_t>(_end - _position);
+         if (size <= here) {
+            nested._end = _position + size;
+            nested._beyond = 0;
+            _position += size;
+            return nested;
+         }
+         nested._beyond = size - here;
+         // Past the pieces of the nested message, to where it ends.
+         std::size_t left = size - here;
+         _position = _end;
+         while (left != 0) {
+            nextPiece();
+            std::size_t const present = static_cast<std::size_t>(_end - _position);
+            std::size_t const passed = left < present ? left : present;
+            _position += passed;
+            left -= passed;
+         }
+         return nested;
       }
 
       void Reader::skip()
@@ -269,13 +351,13 @@ namespace microrti
                varint();
                break;
             case FIXED64:
-               advance(8);
+               take(8);
                break;
             case LENGTH_DELIMITED:
-               octets();
+               message();
                break;
             case FIXED32:
-               advance(4);
+               take(4);
                break;
             default:
                throw WireError("unsupported wire type " + std::to_string(_type));

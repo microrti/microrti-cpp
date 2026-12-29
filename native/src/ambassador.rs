@@ -7,23 +7,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
+use crate::ending::process_is_ending;
+use crate::link::NetworkLink;
+use crate::registry::Registry;
+use crate::waiting::{Connection, Orders, Wait};
 use microrti_client::embedded::EmbeddedRti;
 use microrti_client::proto::{
     CallRequest, CallResponse, CallbackRequest, DisconnectRequest, call_request, call_response,
 };
 use microrti_client::testing::MockLink;
 use microrti_client::{
-    CallbackModel, ConfigurationResult, Credentials, FederateInternalError, FomModule, LinkError,
-    LinkFactory, RawJoinResult, ResignAction, RtiAmbassador, RtiConfiguration, RtiError, RtiLink, RtiResult,
-    global_connectors,
+    CallbackModel, ConfigurationResult, Credentials, ExceptionKind, FederateInternalError, FomModule,
+    LinkError, LinkFactory, RawJoinResult, ResignAction, RtiAmbassador, RtiConfiguration, RtiError, RtiLink,
+    RtiResult, global_connectors,
 };
-use prost::Message;
-
-use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
-use crate::ending::process_is_ending;
-use crate::link::NetworkLink;
-use crate::registry::Registry;
-use crate::waiting::{Connection, Orders, Wait};
 
 /// The RTI ambassadors the C++ side holds.
 pub static AMBASSADORS: Registry<Ambassador> = Registry::new("RTI ambassador");
@@ -115,7 +113,7 @@ impl Drop for SetWhenDropped {
     }
 }
 
-impl<F: Fn(&[u8], Option<&str>) -> Option<String>> Receiver<F> {
+impl<F: Fn(&CallbackRequest, Option<&str>) -> Option<String>> Receiver<F> {
     /// `rti` stays for the whole callback, whoever lets go of the ambassador meanwhile: the last owner waits
     /// for the callback in progress, unless it is that callback.
     fn deliver(&self, rti: Option<RtiAmbassador>, request: &CallbackRequest) -> Option<String> {
@@ -130,7 +128,7 @@ impl<F: Fn(&[u8], Option<&str>) -> Option<String>> Receiver<F> {
                 }
             }
         };
-        self.end.0.deliver(|| (self.deliver)(&request.encode_to_vec(), time.as_deref()), obey).flatten()
+        self.end.0.deliver(|| (self.deliver)(request, time.as_deref()), obey).flatten()
     }
 }
 
@@ -182,7 +180,7 @@ impl Ambassador {
     pub fn connect(
         &self,
         model: CallbackModel,
-        deliver: impl Fn(&[u8], Option<&str>) -> Option<String> + Send + Sync + 'static,
+        deliver: impl Fn(&CallbackRequest, Option<&str>) -> Option<String> + Send + Sync + 'static,
         configuration: Option<&RtiConfiguration>,
         credentials: Option<&Credentials>,
     ) -> RtiResult<ConfigurationResult> {
@@ -190,8 +188,15 @@ impl Ambassador {
             // For the client to refuse (12.8).
             return self.rti.connect_raw(|_| Ok(()), model, configuration, credentials);
         }
-        let circle =
-            || RtiError::internal("the callback in progress of the last connection waits for this one");
+        // A connected ambassador refuses, whoever waits for whom (4.2.5). Asked only in a circle: to ask takes
+        // note of a loss, and a Connect that succeeds after that would do away with its Connection Lost.
+        let circle = || {
+            if self.rti.is_connected() {
+                RtiError::new(ExceptionKind::AlreadyConnected, "this RTI ambassador is already connected")
+            } else {
+                RtiError::internal("the callback in progress of the last connection waits for this one")
+            }
+        };
         let _turn = self.turn().ok_or_else(circle)?;
         // For the callback in progress of a connection that was lost. Those of the new one may begin before
         // Connect has returned: nobody waits for them here.

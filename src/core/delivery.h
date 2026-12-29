@@ -3,6 +3,7 @@
 // From the callbacks of the core to the methods of the federate ambassador.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -54,8 +55,8 @@ namespace microrti
       // What Connect gives the core: the context of microrti_deliver_callback, which the core releases with
       // microrti_release_delivery.
       void* newDelivery(std::int64_t ambassador, rti1516_2025::FederateAmbassador& federate);
-      extern "C" void microrti_deliver_callback(void* context, mrti_bytes request, mrti_bytes timeName,
-                                                mrti_buffer* failure);
+      extern "C" void microrti_deliver_callback(void* context, mrti_bytes const* request, std::size_t pieces,
+                                                mrti_bytes timeName, mrti_buffer* failure);
       extern "C" void microrti_release_delivery(void* context);
    }
 }

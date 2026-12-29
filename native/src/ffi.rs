@@ -31,15 +31,18 @@ use microrti_client::{
     RtiError, RtiResult,
 };
 use prost::Message;
+use prost::bytes::buf::UninitSlice;
+use prost::bytes::{Buf, BufMut, Bytes};
 
 use crate::ambassador::{AMBASSADORS, Ambassador, Source};
 use crate::embedded::{self, EMBEDDED, is_shared, shared};
 use crate::ending::{delivering, hold_back, thread_data_is_gone};
 use crate::link::end_connections;
+use crate::pieces::{LENT_FROM, Pieces};
 use crate::waiting::Wait;
 
 /// `MRTI_ABI_VERSION` of the header this file implements.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 const OK: i32 = 0;
 const FAILED: i32 = 1;
@@ -227,8 +230,89 @@ fn optional_text<'a>(value: Option<&'a [u8]>, what: &str) -> RtiResult<Option<&'
     if value.is_none() { Ok(None) } else { text(value, what).map(Some) }
 }
 
-fn decode<M: Message + Default>(bytes: &[u8], what: &str) -> RtiResult<M> {
+fn decode<M: Message + Default>(bytes: impl Buf, what: &str) -> RtiResult<M> {
     M::decode(bytes).map_err(|error| RtiError::internal(format!("malformed {what}: {error}")))
+}
+
+/// Takes over a message given in pieces: each is copied once.
+///
+/// # Safety
+/// See the documentation of the module; `pieces` is null or points to `count` pieces.
+unsafe fn received(pieces: *const Input, count: usize, what: &str) -> RtiResult<Pieces> {
+    // SAFETY: promised by the caller.
+    let pieces = if pieces.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(pieces, count) } };
+    // SAFETY: promised by the caller.
+    let owned = |piece: &Input| unsafe { required(piece.optional(), what) }.map(Bytes::copy_from_slice);
+    let (first, others) =
+        pieces.split_first().ok_or_else(|| RtiError::internal(format!("{what} is missing")))?;
+    Ok(Pieces::new(owned(first)?, others.iter().map(owned).collect::<RtiResult<_>>()?))
+}
+
+/// A message written in pieces: large values stay where they are.
+#[derive(Default)]
+struct Written {
+    octets: Vec<u8>,
+    /// The values left out, each with the number of octets before it in `octets`.
+    values: Vec<(usize, Bytes)>,
+}
+
+impl Written {
+    fn message(message: &impl Message) -> RtiResult<Self> {
+        // Enough for a message without a value left out: a growing vector would copy it.
+        let capacity = message.encoded_len().min(2 * LENT_FROM);
+        let mut written = Written { octets: Vec::with_capacity(capacity), values: Vec::new() };
+        message
+            .encode(&mut written)
+            .map_err(|error| RtiError::internal(format!("a message that cannot be written: {error}")))?;
+        Ok(written)
+    }
+
+    /// Calls `with` with the pieces, which last as long as that.
+    fn lend<T>(&self, with: impl FnOnce(&[Input]) -> T) -> T {
+        if self.values.is_empty() {
+            return with(&[Input::lend(Some(&self.octets))]);
+        }
+        let mut pieces = Vec::with_capacity(2 * self.values.len() + 1);
+        let mut from = 0;
+        for (at, value) in &self.values {
+            pieces.push(Input::lend(Some(&self.octets[from..*at])));
+            pieces.push(Input::lend(Some(value)));
+            from = *at;
+        }
+        pieces.push(Input::lend(Some(&self.octets[from..])));
+        with(&pieces)
+    }
+}
+
+// SAFETY: the octets written through `chunk_mut` and `advance_mut` are those of the vector, which keeps the
+// promises of the trait; a value left out is not in them.
+unsafe impl BufMut for Written {
+    fn remaining_mut(&self) -> usize {
+        self.octets.remaining_mut()
+    }
+
+    unsafe fn advance_mut(&mut self, count: usize) {
+        // SAFETY: promised by the caller.
+        unsafe { self.octets.advance_mut(count) };
+    }
+
+    fn chunk_mut(&mut self) -> &mut UninitSlice {
+        self.octets.chunk_mut()
+    }
+
+    fn put<T: Buf>(&mut self, mut value: T) {
+        let size = value.remaining();
+        if size < LENT_FROM {
+            self.octets.put(value);
+        } else {
+            // Shares the octets of a `Bytes`, which every value of a message is.
+            self.values.push((self.octets.len(), value.copy_to_bytes(size)));
+        }
+    }
+
+    fn put_slice(&mut self, octets: &[u8]) {
+        self.octets.extend_from_slice(octets);
+    }
 }
 
 /// A duration given in seconds: nothing for a negative number or one that is no number, without end for
@@ -362,8 +446,13 @@ pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
 }
 
 /// `mrti_deliver`
-pub type Deliver =
-    unsafe extern "C" fn(context: *mut c_void, request: Input, time_name: Input, failure: *mut Buffer);
+pub type Deliver = unsafe extern "C" fn(
+    context: *mut c_void,
+    request: *const Input,
+    pieces: usize,
+    time_name: Input,
+    failure: *mut Buffer,
+);
 
 /// `mrti_release`
 pub type Release = unsafe extern "C" fn(context: *mut c_void);
@@ -381,21 +470,21 @@ unsafe impl Send for Sink {}
 unsafe impl Sync for Sink {}
 
 impl Sink {
-    fn deliver(&self, request: &[u8], time: Option<&str>) -> Option<String> {
+    fn deliver(&self, request: &proto::CallbackRequest, time: Option<&str>) -> Option<String> {
         let deliver = self.deliver?;
+        let request = match Written::message(request) {
+            Ok(request) => request,
+            Err(error) => return Some(error.message),
+        };
         // The callback may call `exit`: this thread must have asked before.
         let _ = thread_data_is_gone();
         let mut failure = Buffer { data: std::ptr::null_mut(), length: 0, capacity: 0 };
-        // SAFETY: the context is not released before `self` is dropped; the octets and the buffer outlive
-        // the call.
-        unsafe {
-            deliver(
-                self.context,
-                Input::lend(Some(request)),
-                Input::lend(time.map(str::as_bytes)),
-                &raw mut failure,
-            );
-        }
+        request.lend(|pieces| {
+            let time = Input::lend(time.map(str::as_bytes));
+            // SAFETY: the context is not released before `self` is dropped; the octets and the buffer
+            // outlive the call.
+            unsafe { deliver(self.context, pieces.as_ptr(), pieces.len(), time, &raw mut failure) };
+        });
         if failure.data.is_null() {
             return None;
         }
@@ -648,7 +737,8 @@ pub unsafe extern "C" fn mrti_within_callback(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mrti_call(
     ambassador: i64,
-    request: Input,
+    request: *const Input,
+    pieces: usize,
     response: *mut Buffer,
     failure: *mut Buffer,
 ) -> i32 {
@@ -656,7 +746,7 @@ pub unsafe extern "C" fn mrti_call(
     unsafe {
         guard(failure, || {
             let ambassador = AMBASSADORS.get(ambassador)?;
-            let request = decode(required(request.optional(), "the call request")?, "call request")?;
+            let request = decode(received(request, pieces, "the call request")?, "call request")?;
             fill(response, ambassador.call(request)?.encode_to_vec());
             Ok(())
         })

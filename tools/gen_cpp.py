@@ -362,7 +362,7 @@ def writer(parameter, proto_type, repeated, number):
     if (kind, proto_type) == ("std::wstring", "string"):
         return None, "request.text(%d, %s);" % (number, name)
     if (kind, proto_type) == ("VariableLengthData", "bytes"):
-        return None, "request.octets(%d, octetsOf(%s));" % (number, name)
+        return None, "request.lentOctets(%d, octetsOf(%s));" % (number, name)
     if (kind, proto_type) == ("bool", "bool"):
         return None, "request.boolean(%d, %s);" % (number, name)
     if kind == proto_type and kind in HANDLES:
@@ -617,7 +617,7 @@ def callback_field(parameter, proto_type, repeated):
     if (kind, proto_type) == ("std::wstring", "string"):
         return [plain], "%s = r.text();" % name, name
     if (kind, proto_type) == ("VariableLengthData", "bytes"):
-        return [plain], "%s = makeData(r.octets());" % name, name
+        return [plain], "receive(%s, r.octets());" % name, name
     if kind == proto_type and kind in HANDLES:
         return [plain], "%s = readHandle<%s>(r.message());" % (name, kind), name
     if kind == proto_type and kind in HANDLE_SETS:

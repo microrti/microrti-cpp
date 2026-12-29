@@ -5,8 +5,11 @@
 
 #include "core/codec.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
+#include <vector>
 
 #include "core/conveyed_region.h"
 #include "doctest.h"
@@ -25,6 +28,11 @@ namespace
    std::string string(VariableLengthData const& data)
    {
       return std::string(static_cast<char const*>(data.data()), data.size());
+   }
+
+   VariableLengthData dataOf(Octets octets)
+   {
+      return VariableLengthData(octets.data, octets.size);
    }
 
    // A field of a message: its number and content, for short contents.
@@ -95,6 +103,57 @@ TEST_CASE("received values are placed for any type, wherever they were in the me
    for (auto const& value : values) {
       CHECK(string(value.second) == std::string(40, 'v'));
       CHECK(reinterpret_cast<std::uintptr_t>(value.second.data()) % alignof(double) == 0);
+   }
+}
+
+TEST_CASE("a large received value is lent where any type may lie, and copied elsewhere")
+{
+   std::size_t const size = LENT_FROM;
+   alignas(std::max_align_t) unsigned char place[2 * LENT_FROM];
+   for (std::size_t offset = 0; offset < 2 * alignof(std::max_align_t); ++offset) {
+      CAPTURE(offset);
+      std::memset(place, 'v', sizeof place);
+      VariableLengthData data;
+      receive(data, Octets(place + offset, size));
+      REQUIRE(data.size() == size);
+      CHECK((data.data() == place + offset) == (offset % alignof(std::max_align_t) == 0));
+      CHECK(reinterpret_cast<std::uintptr_t>(data.data()) % alignof(std::max_align_t) == 0);
+      // What the federate keeps is its own.
+      VariableLengthData const kept(data);
+      VariableLengthData assigned;
+      assigned = data;
+      std::memset(place, 'x', sizeof place);
+      CHECK(string(kept) == std::string(size, 'v'));
+      CHECK(string(assigned) == std::string(size, 'v'));
+   }
+   VariableLengthData small;
+   receive(small, Octets(place, size - 1));
+   CHECK(small.data() != place);
+   CHECK(small.size() == size - 1);
+}
+
+TEST_CASE("the values of a map cross in pieces")
+{
+   ParameterHandleValueMap values;
+   std::string const large(LENT_FROM, 'l');
+   std::string const small(LENT_FROM - 1, 's');
+   values[make<ParameterHandle>("a")] = VariableLengthData(large.data(), large.size());
+   values[make<ParameterHandle>("b")] = VariableLengthData(small.data(), small.size());
+   values[make<ParameterHandle>("c")] = VariableLengthData(large.data(), large.size());
+   values[make<ParameterHandle>("d")] = VariableLengthData();
+   Writer writer;
+   writeHandleValueMap(writer, 5, values);
+   std::vector<mrti_bytes> const pieces = writer.pieces();
+   REQUIRE(pieces.size() == 5);
+   CHECK(pieces[1].data == values[make<ParameterHandle>("a")].data());
+   CHECK(pieces[3].data == values[make<ParameterHandle>("c")].data());
+   Reader reader(pieces.data(), pieces.size());
+   REQUIRE(reader.next() == 5);
+   ParameterHandleValueMap const back = readHandleValueMap<ParameterHandleValueMap>(reader.message());
+   CHECK(reader.next() == 0);
+   REQUIRE(back.size() == 4);
+   for (auto const& value : values) {
+      CHECK(string(back.at(value.first)) == string(value.second));
    }
 }
 
@@ -225,7 +284,7 @@ TEST_CASE("the results of services")
    CHECK(resultText(read(text)) == L"name");
    std::string const real("\x09\0\0\0\0\0\0\xF8\x3F", 9);
    CHECK(resultFloat64(read(real)) == 1.5);
-   CHECK(string(makeData(readData(resultMessage(read(field(1, field(1, "x"))))))) == "x");
+   CHECK(string(dataOf(readData(resultMessage(read(field(1, field(1, "x"))))))) == "x");
    CHECK_THROWS_AS(resultMessage(read(number(2, 1))), WireError);
 }
 
@@ -245,7 +304,7 @@ TEST_CASE("the answer to a query of a time")
    Octets time;
    std::string const valid = number(1, 1) + field(2, field(1, "12345678"));
    CHECK(readTimeQuery(read(valid), time));
-   CHECK(string(makeData(time)) == "12345678");
+   CHECK(string(dataOf(time)) == "12345678");
    Octets untouched;
    CHECK_FALSE(readTimeQuery(read(""), untouched));
    CHECK(untouched.size == 0);

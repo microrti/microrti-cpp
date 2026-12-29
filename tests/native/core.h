@@ -334,9 +334,14 @@ namespace core
          return _changed.wait_for(lock, patience, [&] { return _callbacks.size() >= callbacks; });
       }
 
-      static void deliver(void* context, mrti_bytes request, mrti_bytes timeName, mrti_buffer* failure)
+      static void deliver(void* context, mrti_bytes const* request, size_t pieces, mrti_bytes timeName,
+                          mrti_buffer* failure)
       {
-         static_cast<Receiver*>(context)->receive(request, timeName, failure);
+         std::string message;
+         for (size_t i = 0; i < pieces; ++i) {
+            message += text(request[i]);
+         }
+         static_cast<Receiver*>(context)->receive(message, timeName, failure);
       }
 
       static void release(void* context)
@@ -352,10 +357,9 @@ namespace core
       }
 
    private:
-      void receive(mrti_bytes request, mrti_bytes timeName, mrti_buffer* failure)
+      void receive(std::string const& message, mrti_bytes timeName, mrti_buffer* failure)
       {
-         Callback callback{text(request), text(timeName), timeName.data != nullptr, std::this_thread::get_id()};
-         std::string const message = callback.request;
+         Callback callback{message, text(timeName), timeName.data != nullptr, std::this_thread::get_id()};
          {
             std::lock_guard<std::mutex> lock(_mutex);
             _callbacks.push_back(callback);
@@ -388,6 +392,12 @@ namespace core
       int _overlap = 0;
       bool _afterRelease = false;
    };
+
+   // mrti_call with a request that is not cut.
+   inline int32_t callInOnePiece(int64_t id, mrti_bytes request, mrti_buffer* response, mrti_buffer* failure)
+   {
+      return mrti_call(id, &request, 1, response, failure);
+   }
 
    // ---- Ambassadors ----
 
@@ -458,7 +468,7 @@ namespace core
          std::string const message = field(service, request);
          std::string const failed = outcome([&](mrti_buffer* failure) {
             Buffer response;
-            int32_t const status = mrti_call(id, lend(message), response, failure);
+            int32_t const status = callInOnePiece(id, lend(message), response, failure);
             answer = response.text();
             return status;
          });
