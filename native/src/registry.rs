@@ -81,6 +81,10 @@ impl<T> Registry<T> {
     /// Forgets a number. The object is returned for the caller to drop outside the lock; an object of the
     /// parent of this process is never dropped, and is not returned.
     pub fn remove(&self, id: i64) -> Option<Arc<T>> {
+        if in_child() {
+            // Before the lock, which a thread of the parent may have held during `fork`.
+            return None;
+        }
         let id = u64::try_from(id).ok()?;
         let entry = self.inner.lock().unwrap_or_else(PoisonError::into_inner).1.remove(&id)?;
         if entry.process == process::id() {

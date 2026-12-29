@@ -171,7 +171,6 @@ In short; every choice, with its clause, its reason and its test, is in
   after that: too late for a Resign of its own.
 * A child process made by `fork` has none of the threads of the library. It must not use the library, except to
   destroy the RTI ambassadors it has a copy of: that and its end by `exit` leave the connections of the parent alone.
-  A thread of the parent that is inside the library during the `fork` may leave a lock taken in the child.
 * Callbacks in progress on several threads that end the connection of each other's ambassador, or disable each
   other's callbacks, do not wait for each other in a circle: the last to call returns while the callback of the
   other ambassador is still in progress. The federate ambassador of that one must live until its callback returns.
