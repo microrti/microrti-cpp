@@ -214,6 +214,8 @@ int32_t mrti_embedded_fom_url_timeout(int64_t embedded, double* seconds, mrti_bu
 /* ---- For the tests of the C++ side: an ambassador on a scripted link, where the test plays the RTI ---- */
 /* The link serves one connection. A request without a scripted answer gets a plausible one. */
 int32_t mrti_mock_new(int64_t* ambassador, mrti_buffer* failure);
+/* Another link, for the next connection, which the functions below act on from then on. */
+int32_t mrti_mock_renew(int64_t ambassador, mrti_buffer* failure);
 int32_t mrti_mock_push_reply(int64_t ambassador, mrti_bytes call_response, mrti_buffer* failure);
 int32_t mrti_mock_push_exception(int64_t ambassador, mrti_bytes name, mrti_bytes details,
                                  mrti_buffer* failure);

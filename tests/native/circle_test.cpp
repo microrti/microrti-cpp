@@ -513,6 +513,396 @@ TEST_CASE("a circle through a thread that waits for its turn to end the same con
    }
 }
 
+TEST_CASE("who has the turn waits in every case, and the callback that waits for this turn does not")
+{
+   // `ends` has begun to end `busy`, and waits for the RTI. The callback of `rti` waits for its turn to end `busy`
+   // too, and the callback of `busy` for the one of `rti`. No circle yet: it is closed when `ends` waits for the
+   // callback of `busy`, and nobody in it waits for `ends` but for its turn.
+   for (bool const withinCallback : {false, true}) {
+      CAPTURE(withinCallback);
+      Signal ended;
+      Signal done;
+      Signal endsDone;
+      Receiver receiver;
+      Receiver other;
+      Receiver third;
+      Ambassador rti(newMock());
+      Ambassador busy(newMock());
+      Ambassador ending(newMock());
+      Buffer failure;
+      bool endsWaited = false;
+      std::string outcome = "not done";
+      other.during = [&](std::string const&) {
+         require(receiver.waitFor(1), "the other callback");
+         grace();
+         Rti(rti.id).close();
+         ended.set();
+         grace();
+         endsWaited = !endsDone.isSet();
+         return std::string();
+      };
+      receiver.during = [&](std::string const&) {
+         Rti(busy.id).close();
+         done.set();
+         return std::string();
+      };
+      auto const ends = [&] {
+         outcome = Rti(busy.id).disconnect();
+         endsDone.set();
+      };
+      third.during = [&](std::string const&) {
+         ends();
+         return std::string();
+      };
+      REQUIRE(rti.connect(MRTI_IMMEDIATE, receiver) == "");
+      REQUIRE(busy.connect(MRTI_IMMEDIATE, other) == "");
+      REQUIRE(ending.connect(MRTI_IMMEDIATE, third) == "");
+      REQUIRE(mrti_mock_push_no_reply(busy.id, failure) == MRTI_OK);
+      busy.requests();
+      std::thread outside;
+      if (withinCallback) {
+         REQUIRE(ending.push(federationSaved) == "");
+      } else {
+         outside = std::thread(ends);
+      }
+      REQUIRE(eventually([&] { return !busy.requests().empty(); }));
+      REQUIRE(busy.push(federationSaved) == "");
+      REQUIRE(other.waitFor(1));
+      REQUIRE(rti.push(federationSaved) == "");
+      REQUIRE(receiver.waitFor(1));
+      grace();
+      grace();
+      CHECK_FALSE(done.isSet());
+      CHECK_FALSE(ended.isSet());
+      REQUIRE(mrti_mock_lose_connection(busy.id, lend("the RTI vanished"), failure) == MRTI_OK);
+      require(done.wait(), "the callback that waits for its turn");
+      require(ended.wait(), "the callback both wait for");
+      require(endsDone.wait(), "who has the turn");
+      if (outside.joinable()) {
+         outside.join();
+      }
+      CHECK(outcome == "");
+      CHECK(endsWaited);
+      CHECK(other.released() == 1);
+      CHECK(receiver.count() == 1);
+      CHECK(other.count() == 1);
+   }
+}
+
+TEST_CASE("a call that waits for no callback closes no circle")
+{
+   // The callback of `polling` calls again and again a function of `busy` that returns at once, and the callback of
+   // `busy` frees `polling`: no circle, so the free waits, and what the first callback uses may be destroyed.
+   struct Case
+   {
+      char const* name;
+      Function function;
+      std::string expected;
+      // Also called by a thread outside the callbacks, for the two to wait for each other's turn.
+      bool contended;
+   };
+   std::vector<Case> const cases{
+      {"evoke in the immediate model", [](int64_t id) { return Rti(id).evoke(0); }, "", false},
+      {"evoke several in the immediate model", [](int64_t id) { return Rti(id).evokeMultiple(0, 0); }, "", false},
+      {"disable during a save", disable, "SaveInProgress", false},
+      {"disconnect while joined",
+       [](int64_t id) {
+          Buffer failure;
+          mrti_mock_push_exception(id, lend("FederateIsExecutionMember"), lend("joined"), failure);
+          return Rti(id).disconnect();
+       },
+       "FederateIsExecutionMember", true},
+   };
+   for (Case const& one : cases) {
+      std::string const name = one.name;
+      CAPTURE(name);
+      int early = 0;
+      int wrong = 0;
+      for (int round = 0; round < 40; ++round) {
+         Signal begun;
+         Signal saving;
+         Signal over;
+         std::atomic<bool> stop{false};
+         std::unique_ptr<Receiver> polling(new Receiver);
+         Receiver busy;
+         Ambassador rti(newMock());
+         int64_t const id = newMock();
+         polling->during = [&](std::string const&) {
+            begun.set();
+            auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+            while (std::chrono::steady_clock::now() < end) {
+               wrong += one.function(rti.id) == one.expected ? 0 : 1;
+            }
+            return std::string();
+         };
+         busy.during = [&](std::string const& request) {
+            if (alternative(request) == initiateFederateSave) {
+               saving.set();
+               return std::string();
+            }
+            begun.wait();
+            std::this_thread::sleep_for(std::chrono::microseconds(500 + 40 * round));
+            mrti_ambassador_free(id);
+            early += polling->inProgress() ? 1 : 0;
+            over.set();
+            return std::string();
+         };
+         REQUIRE(rti.connect(MRTI_IMMEDIATE, busy) == "");
+         REQUIRE(rti.join("one", "Saved") == "");
+         if (one.function == disable) {
+            REQUIRE(rti.push(initiateFederateSave, field(1, "label")) == "");
+            REQUIRE(saving.wait());
+         }
+         REQUIRE(Rti(id).connect(MRTI_IMMEDIATE, *polling) == "");
+         REQUIRE(rti.push(announceSynchronizationPoint, field(1, "point")) == "");
+         REQUIRE(Rti(id).push(federationSaved) == "");
+         std::thread contender([&] {
+            while (one.contended && !stop) {
+               one.function(rti.id);
+            }
+         });
+         require(over.wait(), "a free without a circle");
+         require(eventually([&] { return !polling->inProgress(); }), "the callback that polls");
+         stop = true;
+         contender.join();
+      }
+      CHECK(early == 0);
+      CHECK(wrong == 0);
+   }
+}
+
+TEST_CASE("a Connect that is refused at once closes no circle")
+{
+   int early = 0;
+   int wrong = 0;
+   for (int round = 0; round < 40; ++round) {
+      Signal begun;
+      Signal over;
+      Receiver never;
+      std::unique_ptr<Receiver> polling(new Receiver);
+      Receiver busy;
+      Ambassador rti(newMock());
+      int64_t const id = newMock();
+      polling->during = [&](std::string const&) {
+         begun.set();
+         auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+         while (std::chrono::steady_clock::now() < end) {
+            wrong += Rti(rti.id).connect(MRTI_IMMEDIATE, never) == "AlreadyConnected" ? 0 : 1;
+         }
+         return std::string();
+      };
+      busy.during = [&](std::string const&) {
+         begun.wait();
+         std::this_thread::sleep_for(std::chrono::microseconds(500 + 40 * round));
+         mrti_ambassador_free(id);
+         early += polling->inProgress() ? 1 : 0;
+         over.set();
+         return std::string();
+      };
+      REQUIRE(rti.connect(MRTI_IMMEDIATE, busy) == "");
+      REQUIRE(Rti(id).connect(MRTI_IMMEDIATE, *polling) == "");
+      REQUIRE(rti.push(federationSaved) == "");
+      REQUIRE(Rti(id).push(federationSaved) == "");
+      require(over.wait(), "a free without a circle");
+      require(eventually([&] { return !polling->inProgress(); }), "the callback that polls");
+      CHECK(never.count() == 0);
+   }
+   CHECK(early == 0);
+   CHECK(wrong == 0);
+}
+
+TEST_CASE("a Connect or an end that is done with the last callback closes no circle while the receiver goes")
+{
+   // The callback of `rti` connects or ends `other`, and a callback of the next connection of `other` ends `rti`
+   // meanwhile: it waits for the callback of `rti`, which waits for no callback of `other` any more.
+   struct Case
+   {
+      char const* what;
+      // The connection of `other` before: none, or one that was lost, or one the callback of `rti` closes.
+      bool connected;
+      bool lost;
+   };
+   for (Case const& one : {Case{"a first Connect", false, false}, Case{"Connect after a loss", true, true},
+                           Case{"close, then Connect", true, false}}) {
+      for (auto const& ending : waiting) {
+         std::string const what = std::string(one.what) + ", " + ending.first;
+         CAPTURE(what);
+         bool const closes = one.connected && !one.lost;
+         Signal going;
+         Signal begun;
+         Signal ended;
+         std::atomic<bool> inCallback{false};
+         std::atomic<bool> waited{false};
+         std::string outcome = "not done";
+         Buffer failure;
+         Receiver receiver;
+         Receiver old;
+         Receiver next;
+         Ambassador rti(newMock());
+         Ambassador other(newMock());
+         receiver.during = [&](std::string const&) {
+            inCallback = true;
+            outcome = closes ? other.close() : other.connect(MRTI_IMMEDIATE, next);
+            grace();
+            inCallback = false;
+            return std::string();
+         };
+         old.atRelease = [&] {
+            going.set();
+            if (one.lost) {
+               // A client may let the callbacks of the next connection begin before this.
+               begun.wait(std::chrono::milliseconds(200));
+            }
+            grace();
+         };
+         next.during = [&](std::string const&) {
+            begun.set();
+            ending.second(rti.id);
+            waited = !inCallback;
+            ended.set();
+            return std::string();
+         };
+         REQUIRE(rti.connect(MRTI_IMMEDIATE, receiver) == "");
+         if (one.connected) {
+            REQUIRE(other.connect(MRTI_IMMEDIATE, old) == "");
+         }
+         if (one.lost) {
+            REQUIRE(mrti_mock_lose_connection(other.id, lend("cut"), failure) == MRTI_OK);
+            // The Connection Lost.
+            REQUIRE(old.waitFor(1));
+            REQUIRE(eventually([&] { return !old.inProgress(); }));
+            REQUIRE(other.state() == 0);
+         }
+         if (!one.connected) {
+            REQUIRE(other.push(federationSaved) == "");
+         }
+         if (one.lost) {
+            REQUIRE(mrti_mock_renew(other.id, failure) == MRTI_OK);
+         }
+         REQUIRE(rti.push(federationSaved) == "");
+         if (one.connected) {
+            REQUIRE(going.wait());
+            if (closes) {
+               REQUIRE(mrti_mock_renew(other.id, failure) == MRTI_OK);
+               REQUIRE(other.connect(MRTI_IMMEDIATE, next) == "");
+            }
+            REQUIRE(other.push(federationSaved) == "");
+         }
+         require(ended.wait(), "an end without a circle");
+         require(eventually([&] { return !receiver.inProgress() && !next.inProgress(); }), "a callback");
+         CHECK(outcome == "");
+         CHECK(waited);
+         CHECK(old.released() == (one.connected ? 1 : 0));
+      }
+   }
+}
+
+TEST_CASE("a circle is seen when the ambassador in it has connected again meanwhile")
+{
+   // The callbacks of `one` and `two` disable each other's, while a third thread ends the connection of `one` and
+   // makes the next one again and again. Every callback returns.
+   Embedded const embedded;
+   std::atomic<bool> stop{false};
+   Receiver first;
+   Receiver second;
+   Ambassador one(embedded.ambassador());
+   Ambassador two(embedded.ambassador());
+   first.during = [&](std::string const&) { return disable(two.id); };
+   second.during = [&](std::string const&) { return disable(one.id); };
+   REQUIRE(two.connect(MRTI_IMMEDIATE, second) == "");
+   std::atomic<int> rounds{0};
+   std::thread busy([&] {
+      Rti rti(two.id);
+      while (!stop) {
+         enable(two.id);
+         rti.call(listFederationExecutions);
+         std::this_thread::sleep_for(std::chrono::microseconds(20));
+      }
+   });
+   std::thread again([&] {
+      Rti rti(one.id);
+      while (!stop) {
+         rti.connect(MRTI_IMMEDIATE, first);
+         rti.call(listFederationExecutions);
+         std::this_thread::sleep_for(std::chrono::microseconds(rounds % 50));
+         rti.close();
+         ++rounds;
+      }
+   });
+   auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+   while (std::chrono::steady_clock::now() < end) {
+      int const before = rounds;
+      require(eventually([&] { return rounds > before; }), "a circle through a new connection");
+   }
+   stop = true;
+   busy.join();
+   again.join();
+   CHECK(first.count() > 0);
+   CHECK(second.count() > 0);
+}
+
+TEST_CASE("callbacks enabled last stay enabled")
+{
+   // In a circle the callback in progress of `one` is left to disable the callbacks: not after the thread that
+   // called has enabled them again.
+   Embedded const embedded;
+   std::atomic<int> phase{0};
+   std::atomic<bool> circle{false};
+   Receiver first;
+   Receiver second;
+   Ambassador one(embedded.ambassador());
+   Ambassador two(embedded.ambassador());
+   auto const spin = [](int turns) {
+      for (int volatile i = 0; i < turns; i = i + 1) {
+      }
+   };
+   first.during = [&](std::string const&) {
+      if (circle) {
+         phase = 1;
+         disable(two.id);
+      }
+      return std::string();
+   };
+   second.during = [&](std::string const&) {
+      if (circle) {
+         auto const end = std::chrono::steady_clock::now() + patience;
+         while (phase < 1) {
+            require(std::chrono::steady_clock::now() < end, "the two callbacks of a circle do not both begin");
+         }
+         spin(3000);
+         disable(one.id);
+         phase = 2;
+      }
+      return std::string();
+   };
+   REQUIRE(one.connect(MRTI_IMMEDIATE, first) == "");
+   REQUIRE(two.connect(MRTI_IMMEDIATE, second) == "");
+   size_t firstCount = 0;
+   size_t secondCount = 0;
+   for (int round = 0; round < 3000; ++round) {
+      // The last callbacks of the round before have read `circle`.
+      require(eventually([&] { return !first.inProgress() && !second.inProgress(); }), "a callback does not end");
+      phase = 0;
+      circle = true;
+      two.call(listFederationExecutions);
+      REQUIRE(second.waitFor(++secondCount));
+      one.call(listFederationExecutions);
+      REQUIRE(first.waitFor(++firstCount));
+      require(eventually([&] { return phase == 2; }), "a circle of two that disable");
+      spin(round % 4000);
+      enable(one.id);
+      circle = false;
+      one.call(listFederationExecutions);
+      REQUIRE_MESSAGE(first.waitFor(++firstCount), "round " << round);
+      // What was left to the callback of `two` is done once that callback has returned.
+      require(eventually([&] { return !second.inProgress(); }), "a callback does not return");
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+      enable(two.id);
+      two.call(listFederationExecutions);
+      REQUIRE(second.waitFor(++secondCount));
+   }
+}
+
 TEST_CASE("ambassadors that end each other at any time leave nothing behind")
 {
    Embedded const embedded;

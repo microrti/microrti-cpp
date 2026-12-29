@@ -25,7 +25,6 @@ use std::time::Duration;
 
 use microrti_client::embedded::{EmbeddedRti, FomUrlPolicy, RtiConfig};
 use microrti_client::proto;
-use microrti_client::testing::MockLink;
 use microrti_client::{
     CallbackModel, Credentials, ExceptionKind, FomModule, HLA_VERSION, ResignAction, RtiConfiguration,
     RtiError, RtiResult,
@@ -34,7 +33,7 @@ use prost::Message;
 use prost::bytes::buf::UninitSlice;
 use prost::bytes::{Buf, BufMut, Bytes};
 
-use crate::ambassador::{AMBASSADORS, Ambassador, Source};
+use crate::ambassador::{AMBASSADORS, Ambassador, Script, Source};
 use crate::embedded::{self, EMBEDDED, is_shared, shared};
 use crate::ending::{delivering, hold_back, thread_data_is_gone};
 use crate::link::end_connections;
@@ -435,10 +434,10 @@ pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
         });
     }
     let within = ambassador.within_callback();
-    let connections = ambassador.connections();
+    let callback = ambassador.callback_in_progress();
     if let Ok(thread) = thread::Builder::new().spawn(move || ambassador.end())
         && !within
-        && let Some(_wait) = Wait::begin(connections)
+        && let Some(_wait) = Wait::begin(callback)
     {
         // A callback that called `exit` never returns: nobody waits for it, here or in a circle.
         let _ = thread.join();
@@ -932,9 +931,16 @@ pub unsafe extern "C" fn mrti_mock_new(ambassador: *mut i64, failure: *mut Buffe
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
-            put_number(ambassador, || Ok(AMBASSADORS.insert(Ambassador::new(Source::Mock(MockLink::new())))))
+            put_number(ambassador, || Ok(AMBASSADORS.insert(Ambassador::new(Source::Mock(Script::new())))))
         })
     }
+}
+
+/// `mrti_mock_renew`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_mock_renew(ambassador: i64, failure: *mut Buffer) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe { guard(failure, || AMBASSADORS.get(ambassador)?.renew_mock()) }
 }
 
 /// `mrti_mock_push_reply`
