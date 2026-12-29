@@ -71,6 +71,12 @@ impl<T> Registry<T> {
         id: i64,
         found: impl FnOnce(&Entry<T>) -> Result<Arc<T>, RtiError>,
     ) -> Result<Arc<T>, RtiError> {
+        // With musl, `exit` leaves the thread-local data alone, whose end tells `ffi` elsewhere that the process is
+        // ending: a service that a destructor calls would wait for threads that only the parent has. Before the
+        // lock, which one of these may have held during `fork`.
+        if cfg!(target_env = "musl") && in_child() {
+            return Err(RtiError::internal("a process made by fork has none of the threads of the library"));
+        }
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         u64::try_from(id).ok().and_then(|id| inner.1.get(&id)).map_or_else(
             || Err(RtiError::internal(format!("{} {id} does not exist or was released", self.what))),
