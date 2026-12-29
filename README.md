@@ -204,6 +204,9 @@ In short; every choice, with its clause, its reason and its test, is in
   the predefined `HLAauthorizer` of the standard, for programs that ask for it.
 * The library stays loaded until the end of the process, also after a `dlclose`; on Windows, `FreeLibrary` must not
   unload it.
+* Windows lets no thread end while `FreeLibrary` destroys the static objects of the DLL it unloads. When one of them
+  is a connected RTI ambassador, its destructor may wait for ever, as it does with the RTI inside the process and the
+  immediate model: end the connections of a DLL before unloading it.
 
 ## Building
 
