@@ -161,8 +161,9 @@ namespace
          }
          quickest = std::min(quickest, Clock::now() - start);
       }
-      // The child has no connection to end: it does not take the two seconds this may last.
-      if (quickest >= std::chrono::seconds(1)) {
+      // The child has no connection to end: it does not take the two seconds this may last. The thread sanitizer
+      // takes one at the end of a process.
+      if (quickest >= std::chrono::seconds(2)) {
          fail("the child waited");
       }
       // The connection of the parent goes on.
@@ -209,7 +210,7 @@ namespace
       }
 #ifndef _WIN32
       if (scenario == "fork") {
-         // One the child destroys, whose thread it does not have, one that resigns there, and one nobody destroys.
+         // The child destroys one, whose thread it does not have, and calls services of the other.
          static std::unique_ptr<RTIambassador> const destroyed = factory.createRTIambassador();
          connect(*destroyed, receiver(), HLA_IMMEDIATE, address);
          static pid_t const parent = ::getpid();
@@ -223,6 +224,11 @@ namespace
                   try {
                      rti->resignFederationExecution(NO_ACTION);
                      fail("the child resigned the federate of its parent");
+                  } catch (RTIinternalError const&) {
+                  }
+                  try {
+                     rti->getFederateHandle(L"leaver");
+                     fail("the child has the connection of its parent");
                   } catch (RTIinternalError const&) {
                   }
                }

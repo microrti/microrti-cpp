@@ -38,6 +38,7 @@ use crate::embedded::{self, EMBEDDED, is_shared, shared};
 use crate::ending::{delivering, hold_back, thread_data_is_gone};
 use crate::link::end_connections;
 use crate::pieces::{LENT_FROM, Pieces};
+use crate::registry::in_child;
 use crate::waiting::Wait;
 
 /// `MRTI_ABI_VERSION` of the header this file implements.
@@ -158,6 +159,10 @@ fn aside(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> 
             ExceptionKind::CallNotAllowedFromWithinCallback,
             "the process is ending within a callback",
         )));
+    }
+    if in_child() {
+        // The work would wait for threads that only the parent has.
+        return Ok(Err(RtiError::internal("a process made by fork has none of the threads of the library")));
     }
     let body = Lent(body);
     thread::scope(|scope| match thread::Builder::new().spawn_scoped(scope, move || body.run()) {
