@@ -163,14 +163,23 @@ In short; every choice, with its clause, its reason and its test, is in
 
 * A process that ends by `std::exit`, or by returning from `main`, with a connected ambassador left ends its
   connections to the RTIs of the network once the static objects of the federate are destroyed, in two seconds at
-  most; the RTI resigns the federate with its Automatic Resign Directive. A signal, `abort`, `_Exit` or `quick_exit`
-  tells it nothing: it may keep the federate joined until the session times out, as for a connection that may come
-  back (12.13).
+  most; the RTI resigns the federate with its Automatic Resign Directive. A thread that is calling a service then is
+  kept for up to four seconds, and so is an object destroyed later that waits for this thread. A signal, `abort`,
+  `_Exit` or `quick_exit` tells the RTI nothing: it may keep the federate joined until the session times out, as for a
+  connection that may come back (12.13).
 * With static libraries on macOS, an object at namespace scope whose constructor made no RTI ambassador is destroyed
   after that: too late for a Resign of its own.
+* A child process made by `fork` has none of the threads of the library. It must not use the library, except to
+  destroy the RTI ambassadors it has a copy of: that and its end by `exit` leave the connections of the parent alone.
+  A thread of the parent that is inside the library during the `fork` may leave a lock taken in the child.
 * Callbacks in progress on several threads that end the connection of each other's ambassador, or disable each
   other's callbacks, do not wait for each other in a circle: the last to call returns while the callback of the
   other ambassador is still in progress. The federate ambassador of that one must live until its callback returns.
+  Evoke Callback and Evoke Multiple Callbacks wait for a callback that another thread evoked, and are part of such
+  circles: the one that would close a circle evokes nothing and returns `false` at once. A callback that polls another
+  ambassador with them may therefore still be in progress after a callback of that ambassador has destroyed its own.
+* A circle through a callback that began after the call that waits for it, as when an ambassador has connected again
+  meanwhile, is only taken for one after half a second.
 * Two threads that evoke callbacks of one ambassador at once take turns: the second waits for the first to return,
   even with a minimum time of zero.
 * A service waits for the answer of the RTI without a time limit of its own.

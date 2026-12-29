@@ -6,6 +6,10 @@
 //! the [`Turn`] of an ambassador, therefore says what it waits for ([`Wait`]), and the wait that would close
 //! a circle is refused.
 //!
+//! The end of a connection also waits for the thread that releases its receiver, which needs no place here: the
+//! receiver is an object of the C++ side, whose release may not call an ambassador (see `microrti_core.h`). The
+//! federate ambassador is only lent, and never destroyed by the core.
+//!
 //! What the refused thread wanted is then done by the callback it could not wait for, once that callback has
 //! returned to the core: the [`Orders`].
 //!

@@ -26,8 +26,8 @@ namespace microrti
    // function, the destructor or Disconnect) and would wait for each other in a circle, the last to call does not
    // wait. The connection is over when the call returns and no other callback is delivered, but the callback in
    // progress goes on: its federate ambassador must live until that callback has returned. Disable Callbacks does
-   // not wait in such a circle either. This is what happens when an RTI vanishes and the Connection Lost of each
-   // federate destroys the ambassador of the other.
+   // not wait in such a circle either, and the evoke functions return false at once. This is what happens when an
+   // RTI vanishes and the Connection Lost of each federate destroys the ambassador of the other.
    RTI_EXPORT void closeConnection(rti1516_2025::RTIambassador& ambassador);
 
    // Whether the ambassador is connected to an RTI. Also notices a fault of the connection, which the federate

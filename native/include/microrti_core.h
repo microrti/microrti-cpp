@@ -48,7 +48,9 @@
  * A callback in progress may end the connection of another ambassador, and waits there for the callback in
  * progress. When that one is itself waiting for the first, directly or through others, all would wait for
  * ever. The call that would close such a circle does not wait, whatever the number of callbacks in it; every
- * other call of the circle waits as described above, and returns once the callback it waits for has.
+ * other call of the circle waits as described above, and returns once the callback it waits for has. A thread
+ * that delivers no callback always waits. A circle through a callback that began after the call that waits for
+ * it, as when an ambassador has connected again meanwhile, is only taken for one after half a second.
  *
  * - mrti_disconnect (when the RTI accepts it), mrti_close and mrti_ambassador_free then return with the
  *   connection over and no other callback to come, but the callback in progress still uses its context: the
@@ -86,6 +88,11 @@
  * If a callback calls `exit`, that callback never returns and nothing can wait for it: on its thread
  * mrti_ambassador_free then returns at once, the functions that can fail do so with
  * CallNotAllowedFromWithinCallback, and the release function may never be called.
+ *
+ * A process made by `fork` has none of the threads of the core. There mrti_ambassador_free forgets an
+ * ambassador of the parent, whose connection goes on, and its release function is not called; the functions
+ * that connect, disconnect, close, join and resign refuse it with RTIinternalError; mrti_end_connections does
+ * nothing. Nothing else may be called there.
  *
  * The library that holds the core must stay loaded until the process ends: the core has threads of its own.
  * macOS never unloads it; link it with `-z nodelete` on Linux, and do not call FreeLibrary on Windows.
