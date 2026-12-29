@@ -5,6 +5,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <string>
 #include <thread>
@@ -38,6 +39,9 @@ namespace tests
 
    // A ZIP archive of one file, not compressed.
    std::string zipOf(std::string const& name, std::string const& content);
+
+   // Runs a program with its arguments and waits for its end; false when it has not ended in time: it is killed then.
+   bool run(std::vector<std::string> const& command, std::chrono::seconds patience, int& status);
 
    // The `microrti` server: the file named by the environment variable MICRORTI_BIN, or the one built in a
    // checkout of the MicroRTI repository next to this one.

@@ -14,6 +14,7 @@
 #include "core/enums.h"
 #include "core/federate_gate.h"
 #include "core/fom_modules.h"
+#include "core/process_end.h"
 #include "foundation/text.h"
 
 namespace microrti
@@ -33,7 +34,13 @@ namespace microrti
          {
             CoreBuffer failure;
             std::int32_t within = 0;
-            return mrti_within_callback(id, &within, failure.out()) == MRTI_OK && within != 0;
+            std::int32_t const outcome = mrti_within_callback(id, &within, failure.out());
+#ifdef _WIN32
+            // Refused when the other threads of the process are gone (see threadsAreGone): the service that asks
+            // goes no further, and takes no mutex.
+            check(outcome, failure);
+#endif
+            return outcome == MRTI_OK && within != 0;
          }
 
          mrti_bytes lendOrNothing(bool given, Writer const& message)
@@ -76,12 +83,22 @@ namespace microrti
 
       Ambassador::~Ambassador()
       {
+#ifdef _WIN32
+         if (threadsAreGone()) {
+            return;
+         }
+#endif
          GateLeave const outside(!deliversOn(_id));
          mrti_ambassador_free(_id);
       }
 
       void Ambassador::close()
       {
+#ifdef _WIN32
+         if (threadsAreGone()) {
+            return;
+         }
+#endif
          bool const within = withinCallback();
          GateLeave const outside(!within);
          CoreBuffer failure;

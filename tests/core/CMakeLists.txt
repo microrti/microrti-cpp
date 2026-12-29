@@ -74,6 +74,43 @@ foreach (scenario IN LISTS scenarios)
       FAIL_REGULAR_EXPRESSION "panicked")
 endforeach ()
 
+# The end of a process with an RTI ambassador in a static object of a library of the federate. The program knows
+# nothing of the RTI library.
+add_library(core_exit_library SHARED exit_library.cpp)
+microrti_compile_settings(core_exit_library)
+target_include_directories(core_exit_library PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_compile_definitions(core_exit_library PRIVATE
+   EXIT_LIBRARY
+   MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
+target_link_libraries(core_exit_library PRIVATE
+   MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer Threads::Threads)
+add_executable(core_exit_library_program exit_library_program.cpp system.cpp)
+microrti_compile_settings(core_exit_library_program)
+target_include_directories(core_exit_library_program PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(core_exit_library_program PRIVATE core_exit_library Threads::Threads)
+if (WIN32)
+   target_link_libraries(core_exit_library_program PRIVATE ws2_32)
+endif ()
+target_compile_definitions(core_exit_library_program PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+foreach (rti embedded network)
+   set(cases destroyed:immediate destroyed:evoked services:immediate services:evoked evoking:evoked)
+   if (WIN32)
+      # Elsewhere `_Exit` destroys no object, and the threads that remain go on.
+      list(APPEND cases abrupt:immediate abrupt:evoked callback:immediate)
+   endif ()
+   foreach (case IN LISTS cases)
+      string(REPLACE ":" ";" case "${case}")
+      list(GET case 0 scenario)
+      list(GET case 1 model)
+      set(name test_core_exit_library_${scenario}_${rti}_${model})
+      add_test(NAME ${name} COMMAND core_exit_library_program ${scenario} ${rti} ${model})
+      set_tests_properties(${name} PROPERTIES
+         TIMEOUT 120
+         SKIP_RETURN_CODE 77
+         FAIL_REGULAR_EXPRESSION "panicked")
+   endforeach ()
+endforeach ()
+
 # The first federation of the README, and one participant alone in the chat, on the RTI inside the process.
 if (TARGET hello)
    add_test(NAME example_hello COMMAND hello)

@@ -174,6 +174,11 @@ In short; every choice, with its clause, its reason and its test, is in
   after that: too late for a Resign of its own.
 * A child process made by `fork` has none of the threads of the library. It must not use the library, except to
   destroy the RTI ambassadors it has a copy of: that and its end by `exit` leave the connections of the parent alone.
+* Windows ends the other threads of a process before it destroys the static objects of its DLLs, and what these
+  threads held is never given back. An RTI ambassador in a static object of a DLL of the federate can still be
+  destroyed then, which waits for nothing, but every service fails with `RTIinternalError`: a federate that wants its
+  own Resign and its own Disconnect calls them before the end of `main`. The static objects of the program itself are
+  destroyed before that.
 * While Windows destroys the `thread_local` objects of a thread, no other thread of the process begins or ends. The
   destructor of an RTI ambassador, `microrti::closeConnection` and Disconnect wait there for the callback in progress
   as they do elsewhere, and the rest of the end of the connection comes after the end of the thread; Connect fails with

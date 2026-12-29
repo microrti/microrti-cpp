@@ -250,6 +250,63 @@ namespace tests
       return archive;
    }
 
+   // ---- Programs ----
+
+#ifdef _WIN32
+   bool run(std::vector<std::string> const& command, std::chrono::seconds patience, int& status)
+   {
+      std::string line;
+      for (std::string const& argument : command) {
+         line += (line.empty() ? "\"" : " \"") + argument + "\"";
+      }
+      STARTUPINFOW startup = {};
+      startup.cb = sizeof startup;
+      PROCESS_INFORMATION process = {};
+      std::wstring text = native(line);
+      if (CreateProcessW(native(command[0]).c_str(), &text[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup,
+                         &process) == 0) {
+         throw std::runtime_error("cannot start " + command[0]);
+      }
+      CloseHandle(process.hThread);
+      bool const ended = WaitForSingleObject(process.hProcess, static_cast<DWORD>(patience.count() * 1000)) ==
+                         WAIT_OBJECT_0;
+      if (!ended) {
+         TerminateProcess(process.hProcess, 1);
+         WaitForSingleObject(process.hProcess, INFINITE);
+      }
+      DWORD code = 0;
+      GetExitCodeProcess(process.hProcess, &code);
+      CloseHandle(process.hProcess);
+      status = static_cast<int>(code);
+      return ended;
+   }
+#else
+   bool run(std::vector<std::string> const& command, std::chrono::seconds patience, int& status)
+   {
+      std::vector<char*> argv;
+      for (std::string const& argument : command) {
+         argv.push_back(const_cast<char*>(argument.c_str()));
+      }
+      argv.push_back(nullptr);
+      pid_t process = -1;
+      if (posix_spawn(&process, argv[0], nullptr, nullptr, argv.data(), environ) != 0) {
+         throw std::runtime_error("cannot start " + command[0]);
+      }
+      auto const limit = std::chrono::steady_clock::now() + patience;
+      int result = 0;
+      while (::waitpid(process, &result, WNOHANG) == 0) {
+         if (std::chrono::steady_clock::now() > limit) {
+            ::kill(process, SIGKILL);
+            ::waitpid(process, &result, 0);
+            return false;
+         }
+         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      status = WIFEXITED(result) ? WEXITSTATUS(result) : -1;
+      return true;
+   }
+#endif
+
    // ---- Server ----
 
    std::string Server::binary()

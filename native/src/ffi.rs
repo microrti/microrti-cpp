@@ -14,6 +14,9 @@
 //! A thread that has called `exit` can no longer use the client itself once its thread-local data is
 //! gone (see [`crate::ending`]): another thread then does the work of the call, while this one waits. Not on
 //! Windows, where that thread would not begin: the client does without that data as far as it can.
+//!
+//! Windows ends the other threads of a process before it destroys the static objects of its DLLs. From then on
+//! every function returns at once (see `threads_are_gone`).
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]
 
@@ -173,6 +176,24 @@ fn aside(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> 
     })
 }
 
+#[cfg(windows)]
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    /// Reads a flag of the process: not zero once Windows has ended the other threads and tells the DLLs that the
+    /// process is over.
+    safe fn RtlDllShutdownInProgress() -> u8;
+}
+
+/// True once Windows has ended the other threads of the process, wherever they were: it destroys the static
+/// objects of the DLLs after that, those of a DLL of the federate too.
+///
+/// What such a thread held is never given back, be it a lock of the core, of the client or of the RTI inside the
+/// process. Nothing is taken any more then, nobody is waited for, and what is left ends with the process.
+#[cfg(windows)]
+fn threads_are_gone() -> bool {
+    RtlDllShutdownInProgress() != 0
+}
+
 /// Runs the body of a function where the client can run; a panic is the error of the result.
 fn run(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> {
     if thread_data_is_gone() && !threads_stand_still() {
@@ -187,6 +208,14 @@ fn run(body: impl FnOnce() -> RtiResult<()>) -> thread::Result<RtiResult<()>> {
 /// # Safety
 /// See the documentation of the module.
 unsafe fn guard(failure: *mut Buffer, body: impl FnOnce() -> RtiResult<()>) -> i32 {
+    #[cfg(windows)]
+    if threads_are_gone() {
+        let name = ExceptionKind::RTIinternalError.name();
+        let text = format!("{name}\nthe process is over: Windows has ended its other threads");
+        // SAFETY: promised by the caller of this function.
+        unsafe { fill(failure, text.into_bytes()) };
+        return FAILED;
+    }
     let result = run(body);
     hold_back();
     let (name, details) = match result {
@@ -400,6 +429,10 @@ pub unsafe extern "C" fn mrti_hla_version(version: *mut Buffer, failure: *mut Bu
 /// `mrti_end_connections`
 #[unsafe(no_mangle)]
 pub extern "C" fn mrti_end_connections(limit: f64) {
+    #[cfg(windows)]
+    if threads_are_gone() {
+        return;
+    }
     quietly(|| end_connections(seconds(limit)));
 }
 
@@ -435,6 +468,10 @@ pub unsafe extern "C" fn mrti_ambassador_new_embedded(
 /// `mrti_ambassador_free`
 #[unsafe(no_mangle)]
 pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
+    #[cfg(windows)]
+    if threads_are_gone() {
+        return;
+    }
     let Some(ambassador) = AMBASSADORS.remove(ambassador) else { return };
     // `end` closes first: another thread inside a function of this ambassador shares it, and dropping it
     // here would neither end the connection nor wait for the callback in progress.
@@ -604,6 +641,11 @@ pub unsafe extern "C" fn mrti_disconnect(ambassador: i64, failure: *mut Buffer) 
 /// `mrti_close`
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mrti_close(ambassador: i64, failure: *mut Buffer) -> i32 {
+    #[cfg(windows)]
+    if threads_are_gone() {
+        // Nothing of the connection goes on.
+        return OK;
+    }
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, || {
@@ -815,6 +857,10 @@ pub unsafe extern "C" fn mrti_embedded_shared(embedded: *mut i64, failure: *mut 
 /// `mrti_embedded_free`
 #[unsafe(no_mangle)]
 pub extern "C" fn mrti_embedded_free(embedded: i64) {
+    #[cfg(windows)]
+    if threads_are_gone() {
+        return;
+    }
     // The process-wide RTI stays: federates reach it by its address at any time.
     if is_shared(embedded) {
         return;

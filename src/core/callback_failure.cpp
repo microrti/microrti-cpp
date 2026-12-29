@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 
+#include "core/process_end.h"
 #include "foundation/text.h"
 
 namespace microrti
@@ -46,6 +47,11 @@ namespace microrti
          given = std::make_shared<CallbackFailureHandler const>(function);
       }
       Handler& current = handler();
+#ifdef _WIN32
+      if (internal::threadsAreGone()) {
+         return;
+      }
+#endif
       std::lock_guard<std::mutex> const lock(current.mutex);
       // The function replaced is destroyed after the lock is released, by `given`.
       current.function.swap(given);

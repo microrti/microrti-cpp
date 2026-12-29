@@ -81,5 +81,14 @@ namespace microrti
       {
          static_cast<void>(registered());
       }
+
+#ifdef _WIN32
+      bool threadsAreGone()
+      {
+         // The core sees it, and refuses everything from then on. Before that this function cannot fail: it needs no
+         // state, and writes nothing where a pointer is null (the test "the versions" of tests/native).
+         return mrti_core_version(nullptr, nullptr) != MRTI_OK;
+      }
+#endif
    }
 }

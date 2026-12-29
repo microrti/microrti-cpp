@@ -90,6 +90,11 @@
  * the release function is called later by another thread, once this one has ended or when the ambassador is
  * connected or freed; mrti_connect fails with RTIinternalError.
  *
+ * Windows ends the other threads of a process before it destroys the static objects of its DLLs. From then on
+ * nothing takes a lock or waits: mrti_ambassador_free, mrti_embedded_free, mrti_close and mrti_end_connections do
+ * nothing, and what they would have released ends with the process; the other functions that can fail do so with
+ * RTIinternalError.
+ *
  * If a callback calls `exit`, that callback never returns and nothing can wait for it: on its thread
  * mrti_ambassador_free then returns at once, the functions that can fail do so with
  * CallNotAllowedFromWithinCallback, and the release function may never be called.
