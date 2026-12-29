@@ -87,6 +87,9 @@ add_executable(federate federate.cpp)
 target_link_libraries(federate PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer)
 ```
 
+CMake says which package it took (`Found MicroRTI`), and keeps it in the build directory: to change to another
+one there, a newer version for instance, configure with `cmake --fresh` or an empty build directory.
+
 Or with the sources, which need Rust (see [Building](#building)):
 
 ```cmake

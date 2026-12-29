@@ -56,4 +56,9 @@ unset(_microrti_library)
 unset(_microrti_configuration)
 unset(_microrti_configurations)
 
+# CMake keeps the package it found first in the build directory (MicroRTI_DIR), whatever CMAKE_PREFIX_PATH says later.
+if (NOT MicroRTI_FIND_QUIETLY)
+   message(STATUS "Found MicroRTI @PROJECT_VERSION@: ${PACKAGE_PREFIX_DIR}")
+endif ()
+
 check_required_components(MicroRTI)
