@@ -28,6 +28,8 @@ use crate::ending::{Delivery, Over, delivering, this_thread};
 /// How long a circle that may be none has to last before it is taken for one: far longer than a thread that is
 /// done takes to run again and say so, also on a loaded machine. Longer in the tests, which measure it.
 const DOUBT: Duration = Duration::from_millis(if cfg!(test) { 3000 } else { 500 });
+/// And how often it has to be seen: when the whole process was suspended meanwhile, no thread has run.
+const LOOKS: u32 = 50;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -371,13 +373,14 @@ impl Wait {
         }
         let thread = this_thread();
         let mut waits = lock(&WAITS);
-        let mut doubted = (Vec::new(), Instant::now());
+        let mut doubted = (Vec::new(), Instant::now(), 0);
         while let Some(circle) = circle(&waits.all, thread, &awaited) {
             if circle.doubt {
                 if doubted.0 != circle.waits {
-                    doubted = (circle.waits.clone(), Instant::now());
+                    doubted = (circle.waits.clone(), Instant::now(), 0);
                 }
-                if doubted.1.elapsed() < DOUBT {
+                doubted.2 += 1;
+                if doubted.1.elapsed() < DOUBT || doubted.2 < LOOKS {
                     // A callback that returns tells nobody here.
                     let again = Duration::from_millis(2);
                     waits = ENDED.wait_timeout(waits, again).unwrap_or_else(PoisonError::into_inner).0;
