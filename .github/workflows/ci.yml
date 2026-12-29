@@ -78,6 +78,7 @@ jobs:
       matrix:
         include:
           - name: linux-x86_64-gcc
+            core: true
             runner: ubuntu-24.04
             options: -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc
             server: microrti-x86_64-unknown-linux-gnu.tar.gz
@@ -97,6 +98,7 @@ jobs:
             server: microrti-aarch64-unknown-linux-gnu.tar.gz
             sha256: 884fd1a8b11080f240390d35ce0b58d52ed06f01a8549f5384bb501650fb02e4
           - name: macos-aarch64
+            core: true
             runner: macos-15
             server: microrti-aarch64-apple-darwin.tar.gz
             sha256: ea87e41b6e9521b324c6142781c92d14e1dbe6ac5ebf9220d6f6bb164c35fd6b
@@ -105,6 +107,7 @@ jobs:
             server: microrti-x86_64-apple-darwin.tar.gz
             sha256: 0f0ce74bdb133a227b80f4f87bf80e3a5b9759195894597445613572f7379b2c
           - name: windows-x86_64
+            core: true
             runner: windows-2025
             server: microrti-x86_64-pc-windows-msvc.zip
             sha256: 35f6d1ac82bfa021a21055bee969fa72fe70bffc9aad1ca36d01c4ad12a7f5a4
@@ -136,27 +139,13 @@ jobs:
           restore-keys: tests-${{ matrix.name }}-
 
       - name: Fetch the MicroRTI server of the release
-        env:
-          ARCHIVE: ${{ matrix.server }}
-          SHA256: ${{ matrix.sha256 }}
-        run: |
-          mkdir -p .rti && cd .rti
-          curl --proto '=https' --tlsv1.2 --silent --show-error --fail --location --remote-name \
-            "https://github.com/microrti/microrti/releases/download/$MICRORTI_REF/$ARCHIVE"
-          if command -v sha256sum > /dev/null; then
-            echo "$SHA256  $ARCHIVE" | sha256sum --check -
-          else
-            echo "$SHA256  $ARCHIVE" | shasum --algorithm 256 --check -
-          fi
-          case "$ARCHIVE" in
-            # The bash of the Windows runners has no unzip; Windows PowerShell is always there.
-            *.zip)
-              powershell -NoProfile -Command "Expand-Archive -LiteralPath '$ARCHIVE' -DestinationPath unpacked"
-              mv unpacked/microrti.exe . ;;
-            *) tar -xzf "$ARCHIVE" --strip-components 1 "${ARCHIVE%.tar.gz}/microrti" ;;
-          esac
-          ./microrti --version
+        run: .github/fetch-server.sh "${{ matrix.server }}" "${{ matrix.sha256 }}"
 
+      # The unit tests of the core, once per system.
+      - name: Test the core alone
+        if: matrix.core
+        working-directory: native
+        run: cargo test --locked
       - name: Configure
         env:
           OPTIONS: ${{ matrix.options }}
@@ -166,17 +155,17 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cmake --build build
-          ctest --test-dir build --output-on-failure --parallel 4
+          .github/run-tests.sh build --parallel 4
       - name: Build and test, Release
         if: runner.os == 'Windows'
         run: |
           cmake --build build --config Release
-          ctest --test-dir build -C Release --output-on-failure --parallel 4
+          .github/run-tests.sh build -C Release --parallel 4
       - name: Build and test, Debug
         if: runner.os == 'Windows'
         run: |
           cmake --build build --config Debug
-          ctest --test-dir build -C Debug --output-on-failure --parallel 4
+          .github/run-tests.sh build -C Debug --parallel 4
       - name: Keep the logs of the tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -197,12 +186,19 @@ jobs:
         include:
           - sanitizer: address-undefined
             flags: -fsanitize=address,undefined -fno-sanitize-recover=all
+            c: clang
+            cxx: clang++
+          # GCC: its library for this sanitizer lets a program have an operator new of its own, as test_encoding has
+          # to count its allocations; the one of Clang does not.
           - sanitizer: thread
             flags: -fsanitize=thread
+            c: gcc
+            cxx: g++
             # The sanitizer has to see the locks of the core: it is compiled with it, standard library included,
             # which takes a nightly toolchain.
             nightly: nightly-2026-12-20
     env:
+      MICRORTI_BIN: ${{ github.workspace }}/.rti/microrti
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,6 +217,10 @@ jobs:
             native/target
           key: sanitizer-${{ matrix.sanitizer }}-${{ hashFiles('native/Cargo.lock') }}
           restore-keys: sanitizer-${{ matrix.sanitizer }}-
+      - name: Fetch the MicroRTI server of the release
+        run: |
+          .github/fetch-server.sh microrti-x86_64-unknown-linux-gnu.tar.gz \
+            96d91a0cda5a870164af60173bfb1b62f10690fac253c4e3b8b458352451db44
       - name: Build the core with the thread sanitizer
         if: matrix.nightly
         working-directory: native
@@ -237,8 +237,13 @@ jobs:
       - name: Build and test
         env:
           FLAGS: ${{ matrix.flags }}
+          CC: ${{ matrix.c }}
+          CXX: ${{ matrix.cxx }}
+          TSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/thread-sanitizer.txt
+        # The warnings are errors in the jobs above: with a sanitizer GCC also warns of code that is right, as it
+        # says of its option -fsanitize.
         run: |
-          cmake -S . -B build -DMICRORTI_WERROR=ON "-DMICRORTI_CORE_LIBRARY=${CORE-}" \
-            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_C_FLAGS=$FLAGS"
+          cmake -S . -B build "-DMICRORTI_CORE_LIBRARY=${CORE-}" \
+            "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_C_FLAGS=$FLAGS"
           cmake --build build
-          ctest --test-dir build --output-on-failure --parallel 2
+          .github/run-tests.sh build --parallel 2

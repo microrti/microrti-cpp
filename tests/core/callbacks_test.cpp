@@ -33,6 +33,7 @@
 #include <RTI/time/HLAfloat64Time.h>
 
 #include "core/delivery.h"
+#include "core/federate_gate.h"
 #include "core/mock.h"
 #include "core/samples.h"
 #include "doctest.h"
@@ -843,6 +844,16 @@ TEST_CASE("two federate ambassadors are entered at the same time")
    CHECK(met);
 }
 
+namespace
+{
+   // In the first callback of a federate ambassador: waits until the thread of another connection has come for the
+   // second one, and stands at the gate.
+   bool secondIsWaiting(FederateAmbassador const& federate)
+   {
+      return eventually([&] { return microrti::internal::FederateGate::of(&federate)->arrivals() == 2; });
+   }
+}
+
 TEST_CASE("a callback ends another connection of the same federate ambassador while that one is waiting to enter")
 {
    // The callback of the second connection waits for the first to leave the federate ambassador, and the first
@@ -867,9 +878,8 @@ TEST_CASE("a callback ends another connection of the same federate ambassador wh
             return;
          }
          synchronized(other, "second");
-         // Time for the thread of the second connection to come to the gate; whether it has does not matter for
-         // the result, only for what the test proves.
-         std::this_thread::sleep_for(std::chrono::milliseconds(30));
+         // Before its thread is at the gate, the end of the second connection would drop the callback.
+         CHECK(secondIsWaiting(federate));
          CHECK(second == 0);
          if (how == DISCONNECTS) {
             other.rti().disconnect();
@@ -904,8 +914,7 @@ TEST_CASE("a callback connects another ambassador again, whose Connection Lost i
    federate.lost = [&](std::wstring const&) { ++lost; };
    federate.act = [&](std::wstring const&) {
       other.loseConnection("gone");
-      // As above: time to come to the gate.
-      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      CHECK(secondIsWaiting(federate));
       CHECK(lost == 0);
       raised = raisedBy([&] { other.connect(federate, HLA_IMMEDIATE); });
       CHECK(lost == 1);

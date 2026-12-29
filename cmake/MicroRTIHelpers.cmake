@@ -52,6 +52,10 @@ function(microrti_add_part_test name)
       # A dllexport class is compiled whole wherever it is seen, the parts a test does not have included.
       target_compile_definitions(${name} PRIVATE STATIC_RTI)
    endif ()
+   if (MSVC)
+      # The parts are compiled for a DLL, and find here what they would import (4217, 4286).
+      target_link_options(${name} PRIVATE /ignore:4217,4286)
+   endif ()
    target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/tests")
    target_include_directories(${name} SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/tests/third_party")
    foreach (part IN LISTS ARG_PARTS)

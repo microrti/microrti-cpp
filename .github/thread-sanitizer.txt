@@ -1,0 +1,15 @@
+# What the thread sanitizer of the CI does not report, and why.
+#
+# tokio, in the core, initializes the state of a socket on the thread that opens it, then hands its address to the
+# thread that polls, through the kernel: epoll_ctl on one, epoll_wait on the other. The sanitizer knows that this
+# orders the two threads when both use the same descriptor. mio registers through a copy of the epoll descriptor
+# (Registry::try_clone), which the sanitizer does not link to the original: it sees the initialization and the first
+# use as a race.
+#
+# Checked, not supposed: a program of twenty lines that hands an object over in this way is reported each time
+# through a copy and never through the same descriptor; and the network tests, reported in 9 runs out of 20
+# without this file, are reported in none of 20 once epoll_ctl and epoll_wait are wrapped to tell the sanitizer
+# that the first comes before the second.
+#
+# Only a race with that initialization is left out: a function of tokio that runs before anyone has the address.
+race:registration_set*RegistrationSet*allocate

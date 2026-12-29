@@ -57,13 +57,19 @@ foreach (library rti fedtime authorizer)
       set_target_properties(microrti_${library} PROPERTIES INSTALL_RPATH "@loader_path" INSTALL_NAME_DIR "@rpath")
    elseif (UNIX)
       set_target_properties(microrti_${library} PROPERTIES INSTALL_RPATH "$ORIGIN")
+      # A run path LD_LIBRARY_PATH goes before (DT_RUNPATH), which is not what every linker writes by default: a
+      # federation puts its own logical time library there.
+      if (BUILD_SHARED_LIBS)
+         target_link_options(microrti_${library} PRIVATE "LINKER:--enable-new-dtags"
+            "LINKER:--version-script=${PROJECT_SOURCE_DIR}/cmake/exports.map")
+         set_property(TARGET microrti_${library} APPEND PROPERTY
+            LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/exports.map")
+      endif ()
    endif ()
    target_compile_features(microrti_${library} INTERFACE cxx_std_14)
 endforeach ()
 
 target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:microrti_core_c> Threads::Threads)
-# The core is a file, for the linker as for the option -load_hidden.
-set_target_properties(microrti_rti PROPERTIES LINK_DEPENDS "${MICRORTI_CORE_PATH}")
 if (TARGET microrti_core_build)
    add_dependencies(microrti_rti microrti_core_build)
 endif ()
@@ -80,24 +86,33 @@ if (WIN32)
    # The DLL of the core goes where the one of the RTI library goes: $<TARGET_RUNTIME_DLLS:...> of a federate
    # names it with the three others.
    target_link_libraries(microrti_rti INTERFACE MicroRTI::core)
-   add_custom_command(TARGET microrti_rti POST_BUILD
+   # Looked at by each build, not when the RTI library is linked: a core compiled again leaves its import library
+   # as it was, and nothing is linked.
+   add_custom_target(microrti_core_dll
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:microrti_rti>"
       COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MICRORTI_CORE_PATH}" "$<TARGET_FILE_DIR:microrti_rti>"
       VERBATIM)
+   if (TARGET microrti_core_build)
+      add_dependencies(microrti_core_dll microrti_core_build)
+   endif ()
+   add_dependencies(microrti_rti microrti_core_dll)
+   add_dependencies(microrti_core_c microrti_core_dll)
 elseif (APPLE)
    # A program for macOS remembers which library it found each symbol in. One that calls LogicalTimeFactoryFactory
    # or AuthorizerFactoryFactory itself, linked to an RTI library that has them too, would not start with this one
    # without the re-export; it finds the libraries of the two all the same, a federation's own included. The other
    # side of it: such a program linked to this library before the two others starts only with an RTI library that
    # has the symbols. It links to the two others first to depend on neither.
+   #
+   # On x86-64 the compiler exports what describes an exception class of the C++ library that the system may not
+   # have (std::bad_function_call before macOS 15.4), from every library that throws it.
    target_link_options(microrti_rti PRIVATE "LINKER:-dead_strip"
+      "LINKER:-unexported_symbol,__ZTINSt3__1*" "LINKER:-unexported_symbol,__ZTSNSt3__1*"
       "LINKER:-reexported_symbols_list,${PROJECT_SOURCE_DIR}/cmake/reexported.txt")
    set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/reexported.txt")
 else ()
    # nodelete: the core has threads of its own, which must keep their code (native/include/microrti_core.h).
-   target_link_options(microrti_rti PRIVATE
-      "LINKER:--version-script=${PROJECT_SOURCE_DIR}/cmake/exports.map" "LINKER:--gc-sections"
-      "LINKER:-z,nodelete")
-   set_property(TARGET microrti_rti APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/exports.map")
+   target_link_options(microrti_rti PRIVATE "LINKER:--gc-sections" "LINKER:-z,nodelete")
    if (NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
       # A function declared and not written is found here, not in the programs of the users.
       target_link_options(microrti_rti PRIVATE "LINKER:-z,defs")
@@ -124,7 +139,8 @@ foreach (library fedtime authorizer)
       LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins"
       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standins")
    # By its linker file, not as a target: nothing of the package names it.
-   target_link_libraries(microrti_rti PRIVATE "$<BUILD_INTERFACE:$<TARGET_LINKER_FILE:microrti_${library}_standin>>")
+   target_link_libraries(microrti_rti PRIVATE
+      "$<BUILD_INTERFACE:$<TARGET_LINKER_FILE:microrti_${library}_standin>>")
    add_dependencies(microrti_rti microrti_${library}_standin)
    target_link_libraries(microrti_${library} PUBLIC microrti_rti)
 endforeach ()

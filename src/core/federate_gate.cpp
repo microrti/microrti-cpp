@@ -63,6 +63,12 @@ namespace microrti
          through = nullptr;
       }
 
+      std::uint64_t FederateGate::arrivals() const
+      {
+         std::lock_guard<std::mutex> const lock(_mutex);
+         return _next;
+      }
+
       GateLeave::GateLeave(bool leave) : _gate(leave ? through : nullptr)
       {
          if (_gate != nullptr) {

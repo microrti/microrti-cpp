@@ -33,6 +33,10 @@ To give the libraries the names of another build, for a federate that is already
 are `MICRORTI_COMPILER_MARKER` (`-DMICRORTI_COMPILER_MARKER=gcc7`) and, for a whole name, `MICRORTI_RTI_NAME`,
 `MICRORTI_FEDTIME_NAME` and `MICRORTI_AUTHORIZER_NAME`.
 
+On Linux `LD_LIBRARY_PATH` (on macOS `DYLD_LIBRARY_PATH`) names the libraries to use in the place of those a federate
+was linked to, unless its run path goes first: with the linker of AlmaLinux 8, for one, link the federate with
+`-Wl,--enable-new-dtags`. On Windows the libraries next to the program are the ones it uses.
+
 On macOS a program also remembers in which library it found each symbol. The RTI library re-exports there the two
 functions of the other libraries, for the programs that found them in the RTI library of another RTI. A program that
 calls `LogicalTimeFactoryFactory` or `AuthorizerFactoryFactory` itself should name `fedtime` and `authorizer` before
@@ -67,9 +71,11 @@ write.
 * Each archive is built on its own platform, those of Linux in the images of the Python wheels (`manylinux_2_28`,
   `musllinux_1_2`), which fixes the oldest glibc and musl; the C++ layer for glibc is compiled by GCC 8.
 * The test suite runs on the libraries of the archive where they are built (Release, and Debug too on Windows). The
-  network tests are skipped there: they need the server of MicroRTI, and the CI runs them.
-* The three libraries export what the public headers declare and nothing else (`tests/package/check_exports.py`; the
-  CI, which has Clang, also checks that no declaration is missing).
+  network tests are skipped there: they need the server of MicroRTI, and the CI runs them. A test skipped without
+  being in the written list of `.github/build-archive.sh` is a failure (`.github/run-tests.sh`); in the CI that list is
+  empty.
+* The three libraries export what the public headers declare, all of it and nothing else
+  (`tests/package/check_exports.py`, which has Clang read the headers).
 * The archive is unpacked, in a directory whose name has a space, where there is no Rust: AlmaLinux 8 (glibc 2.28,
   GCC 8), Ubuntu 24.04, Alpine Linux, macOS and Windows, on x86-64 and ARM64. A federate is built there with
   `find_package`, runs a federation on the RTI inside the process, then runs with the logical time library of a
