@@ -210,6 +210,50 @@ In short; every choice, with its clause, its reason and its test, is in
   end the connections of its RTI ambassadors, then destroy every `EmbeddedRti` it keeps and the ambassadors made by
   its `createRTIambassador`, which keep that RTI alive.
 
+## Speed
+
+Over the network, a C++ federate is as fast as a Rust one. With the RTI inside the process it is slower, mostly with
+large values and many attributes: the C++ interface has each value copied when it is sent, and its containers take
+several allocations for each attribute that is received.
+
+RTI inside the process, two federates, MicroRTI for C++ 0.1.0 and the Rust client it is built on (0.8.3), Apple M1,
+medians of 9 runs. "Rust, new value" makes a new value for each message, as a C++ federate does; "Rust, shared value"
+sends the same buffer again, which the Rust client never copies. Attributes have 16 octets, and were measured with
+shared values only. The ratio is C++ to "Rust, shared value", run by run. Below 64 KiB it varies from run to run.
+
+| `HLA_IMMEDIATE` | C++ | Rust, new value | Rust, shared value | ratio | lowest to highest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Round trip, 16 octets (µs) | 18.9 | 16.8 | 15.8 | 1.20 | 0.96 to 1.43 |
+| Round trip, 1 KiB (µs) | 19.0 | 15.7 | 15.5 | 1.23 | 1.14 to 1.35 |
+| Round trip, 64 KiB (µs) | 23.5 | 13.2 | 10.6 | 1.97 | 1.00 to 2.71 |
+| Round trip, 1 MB (µs) | 109 | 35.3 | 11.1 | 9.67 | 3.96 to 10.27 |
+| Interactions, 16 octets (per s) | 205 000 | 319 000 | 327 000 | 0.70 | 0.57 to 0.94 |
+| Interactions, 1 KiB (per s) | 195 000 | 253 000 | 286 000 | 0.73 | 0.54 to 0.85 |
+| Interactions, 64 KiB (per s) | 119 000 | 158 000 | 334 000 | 0.36 | 0.34 to 0.40 |
+| Interactions, 1 MB (per s) | 40 200 | 40 300 | 261 000 | 0.16 | 0.15 to 0.22 |
+| Round trip, 10 attributes (µs) | 25.2 | | 20.5 | 1.33 | 1.03 to 1.79 |
+| Updates, 10 attributes (per s) | 109 000 | | 195 000 | 0.55 | 0.41 to 0.69 |
+| Round trip, 100 attributes (µs) | 115 | | 74.8 | 1.57 | 1.49 to 1.62 |
+| Updates, 100 attributes (per s) | 21 100 | | 31 600 | 0.67 | 0.62 to 0.84 |
+
+| `HLA_EVOKED` | C++ | Rust, new value | Rust, shared value | ratio | lowest to highest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Round trip, 16 octets (µs) | 10.3 | 7.8 | 7.9 | 1.29 | 1.24 to 1.83 |
+| Round trip, 1 KiB (µs) | 12.5 | 10.9 | 9.2 | 1.40 | 1.12 to 1.78 |
+| Round trip, 64 KiB (µs) | 25.2 | 15.3 | 15.5 | 1.64 | 1.21 to 2.29 |
+| Round trip, 1 MB (µs) | 134 | 40.0 | 21.3 | 6.47 | 3.56 to 7.26 |
+| Interactions, 16 octets (per s) | 246 000 | 302 000 | 309 000 | 0.82 | 0.65 to 0.91 |
+| Interactions, 1 KiB (per s) | 214 000 | 282 000 | 334 000 | 0.70 | 0.54 to 0.75 |
+| Interactions, 64 KiB (per s) | 96 900 | 139 000 | 146 000 | 0.62 | 0.38 to 0.90 |
+| Interactions, 1 MB (per s) | 25 100 | 22 800 | 107 000 | 0.26 | 0.11 to 0.30 |
+| Round trip, 10 attributes (µs) | 22.2 | | 14.2 | 1.51 | 1.09 to 1.89 |
+| Updates, 10 attributes (per s) | 139 000 | | 233 000 | 0.60 | 0.52 to 0.74 |
+| Round trip, 100 attributes (µs) | 103 | | 68.8 | 1.53 | 1.43 to 1.60 |
+| Updates, 100 attributes (per s) | 21 800 | | 34 000 | 0.65 | 0.63 to 0.70 |
+
+Over the network (`tcp` and `tls`, both models), the medians of the same twelve measures stay close to those of the
+Rust client: at most 1.18 times its round trips, and at least 0.85 times its throughputs.
+
 ## Building
 
 A build needs CMake 3.19 or newer, a C++14 compiler and [Rust](https://rustup.rs/) 1.88 or newer: `cargo` compiles
