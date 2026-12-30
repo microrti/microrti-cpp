@@ -21,12 +21,14 @@ microrti_add_api_test(test_core SOURCES
    federate.cpp
    federation_test.cpp
    fom_designator_test.cpp
+   octets.cpp
+   octets_test.cpp
    slice_test.cpp
    system.cpp)
 
 # test_core_network: the same API on a server in a process of its own. It has its own `main`, which exits with 77
 # when there is no server: ctest then says "Skipped".
-add_executable(test_core_network federate.cpp network_main.cpp network_test.cpp system.cpp)
+add_executable(test_core_network federate.cpp network_main.cpp network_test.cpp octets.cpp system.cpp)
 microrti_compile_settings(test_core_network)
 target_include_directories(test_core_network PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 target_include_directories(test_core_network SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/tests/third_party")

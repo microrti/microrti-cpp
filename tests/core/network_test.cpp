@@ -7,6 +7,7 @@
 #include <RTI/auth/HLAplainTextPassword.h>
 
 #include "core/federate.h"
+#include "core/octets.h"
 #include "core/system.h"
 
 using namespace tests;
@@ -102,6 +103,20 @@ TEST_CASE("two federates through the server, over TLS")
 TEST_CASE("two federates through the server, over secure WebSocket")
 {
    exchangeThrough("wss", HLA_EVOKED);
+}
+
+TEST_CASE("values of every size through the server, of the federate until the service returns and after the callback")
+{
+   Server const server({"tcp"});
+   auto const toTheServer = [&](RTIambassador& rti, FederateAmbassador& federate, CallbackModel model) {
+      rti.connect(federate, model,
+                  RtiConfiguration::createConfiguration().withRtiAddress(server.address("tcp")));
+   };
+   for (CallbackModel const model : BOTH_MODELS) {
+      exchangeOctets(toTheServer, model);
+      throwWithOctets(toTheServer, model);
+      sendOctetsBack(toTheServer, model);
+   }
 }
 
 TEST_CASE("a password over the network")
