@@ -61,7 +61,8 @@ the `sha256.sum` of that release): move them to the release of the crates.
    has its section, builds and tries the eight archives, and publishes them with `<archive>.sha256` and `sha256.sum`.
    If any of it fails, nothing is published: fix, delete the tag, and tag again.
 6. **After.** `CMakeLists.txt` and `native/Cargo.toml` go to the next version, the changelog gets a new
-   `## [Unreleased]`.
+   `## [Unreleased]`, and `native/include/microrti_core.h` of the tag is copied to `tests/native/released/`: the tests
+   compare the C interface with that of the last release.
 
 No secret is needed: the last job writes the release with the token GitHub gives it, and it is the only job that may
 write.

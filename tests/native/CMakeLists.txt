@@ -8,10 +8,13 @@ add_executable(test_native
    embedded_test.cpp
    interface_test.cpp
    lifetime_test.cpp
+   released_test.cpp
    $<TARGET_PROPERTY:microrti_test_main,INTERFACE_SOURCES>)
 microrti_compile_settings(test_native)
 set_target_properties(test_native PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_compile_definitions(test_native PRIVATE "MICRORTI_NATIVE_DIR=\"${MICRORTI_NATIVE_DIR}\"")
+target_compile_definitions(test_native PRIVATE
+   "MICRORTI_NATIVE_DIR=\"${MICRORTI_NATIVE_DIR}\""
+   "MICRORTI_RELEASED_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/released\"")
 target_include_directories(test_native SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/tests/third_party")
 target_link_libraries(test_native PRIVATE microrti_core_c Threads::Threads)
 add_test(NAME test_native COMMAND test_native)

@@ -231,9 +231,9 @@ namespace microrti
             CoreBuffer failure;
             mrti_receiver const receiver = newReceiver(_id, federateAmbassador);
             std::int32_t const outcome =
-               mrti_connect(_id, callbackModel == HLA_IMMEDIATE ? MRTI_IMMEDIATE : MRTI_EVOKED, &receiver,
-                            lendOrNothing(configuration != nullptr, settings),
-                            lendOrNothing(credentials != nullptr, identity), result.out(), failure.out());
+               mrti_connect_receiver(_id, callbackModel == HLA_IMMEDIATE ? MRTI_IMMEDIATE : MRTI_EVOKED, &receiver,
+                                     lendOrNothing(configuration != nullptr, settings),
+                                     lendOrNothing(credentials != nullptr, identity), result.out(), failure.out());
             if (outcome != MRTI_OK) {
                raise(Failure::of(failure), raised);
             }

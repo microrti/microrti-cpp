@@ -399,13 +399,13 @@ namespace core
       return mrti_call(id, &request, 1, response, failure);
    }
 
-   // mrti_connect with a receiver that gets every callback as a message.
+   // mrti_connect_receiver with a receiver that gets every callback as a message.
    inline int32_t connectWith(int64_t id, int32_t model, mrti_deliver deliver, mrti_release release, void* context,
                               mrti_bytes configuration, mrti_bytes credentials, mrti_buffer* result,
                               mrti_buffer* failure)
    {
       mrti_receiver const receiver{deliver, nullptr, release, context};
-      return mrti_connect(id, model, &receiver, configuration, credentials, result, failure);
+      return mrti_connect_receiver(id, model, &receiver, configuration, credentials, result, failure);
    }
 
    // ---- Ambassadors ----

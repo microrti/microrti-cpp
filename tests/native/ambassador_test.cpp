@@ -30,7 +30,7 @@ namespace
       static std::string const text = "text";
       static int32_t out = 0;
       return {
-         {"mrti_connect",
+         {"mrti_connect_receiver",
           [&receiver](int64_t id, mrti_buffer* failure) {
              return connectWith(id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing, nothing,
                                 nullptr, failure);
@@ -238,7 +238,7 @@ TEST_CASE("a Connect that fails releases its context before it returns")
             == MRTI_FAILED);
       CHECK(failure.name() == internalError);
       CHECK(receiver.released() == ++released);
-      CHECK(mrti_connect(rti.id, MRTI_EVOKED, nullptr, nothing, nothing, nullptr, failure) == MRTI_FAILED);
+      CHECK(mrti_connect_receiver(rti.id, MRTI_EVOKED, nullptr, nothing, nothing, nullptr, failure) == MRTI_FAILED);
       CHECK(failure.text() == "RTIinternalError\nthe receiver of the callbacks is missing");
       CHECK(rti.connect(MRTI_EVOKED, receiver) == "");
    }

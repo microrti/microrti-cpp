@@ -20,6 +20,7 @@ static const any_function every_function[] = {
    (any_function)mrti_ambassador_new,
    (any_function)mrti_ambassador_new_embedded,
    (any_function)mrti_ambassador_free,
+   (any_function)mrti_connect_receiver,
    (any_function)mrti_connect,
    (any_function)mrti_disconnect,
    (any_function)mrti_close,
@@ -102,8 +103,9 @@ int microrti_c_program(const char** problem)
    receiver.context = &counts;
    if (mrti_mock_new(&ambassador, &failure) != MRTI_OK) {
       *problem = "mrti_mock_new";
-   } else if (mrti_connect(ambassador, MRTI_EVOKED, &receiver, nothing, nothing, &result, &failure) != MRTI_OK) {
-      *problem = "mrti_connect";
+   } else if (mrti_connect_receiver(ambassador, MRTI_EVOKED, &receiver, nothing, nothing, &result, &failure)
+              != MRTI_OK) {
+      *problem = "mrti_connect_receiver";
    } else if (mrti_mock_push_callback(ambassador, callback, &failure) != MRTI_OK) {
       *problem = "mrti_mock_push_callback";
    } else if (mrti_evoke_callback(ambassador, 0.0, &more, &failure) != MRTI_OK || more != 0

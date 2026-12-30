@@ -1,6 +1,6 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 //
-// The header and native/src/ffi.rs say the same; versions and buffers.
+// The header and native/src/ffi.rs say the same, and what the last release said; versions and buffers.
 
 #include <doctest.h>
 
@@ -17,10 +17,14 @@ using core::nothing;
 
 namespace
 {
+   std::string const HEADER = MICRORTI_NATIVE_DIR "/include/microrti_core.h";
+   std::string const CORE = MICRORTI_NATIVE_DIR "/src/ffi.rs";
+   std::string const RELEASED = MICRORTI_RELEASED_DIR "/microrti_core.h";
+
    std::string file(std::string const& path)
    {
-      std::ifstream stream(std::string(MICRORTI_NATIVE_DIR) + path, std::ios::binary);
-      REQUIRE_MESSAGE(stream.good(), "cannot read native/" << path);
+      std::ifstream stream(path, std::ios::binary);
+      REQUIRE_MESSAGE(stream.good(), "cannot read " << path);
       std::ostringstream text;
       text << stream.rdbuf();
       return text.str();
@@ -96,9 +100,9 @@ namespace
       return types.count(type) != 0 ? types.at(type) : "unknown type " + type;
    }
 
-   Functions ofTheHeader()
+   Functions functionsOf(std::string const& header)
    {
-      std::string const text = withoutComments(file("/include/microrti_core.h"));
+      std::string const text = withoutComments(file(header));
       std::regex const declaration("(\\w+) (mrti_\\w+)\\(([^)]*)\\);");
       std::regex const parameter("(.*\\W)\\w+");
       Functions functions;
@@ -115,9 +119,9 @@ namespace
       return functions;
    }
 
-   Functions ofTheCore()
+   Functions functionsOfTheCore()
    {
-      std::string const text = file("/src/ffi.rs");
+      std::string const text = file(CORE);
       std::regex const definition("#\\[unsafe\\(no_mangle\\)\\][^{]*?extern \"C\" fn (\\w+)"
                                   "\\(([^)]*)\\)( -> (\\w+))? \\{");
       Functions functions;
@@ -134,9 +138,9 @@ namespace
    // Name of a structure or of a type of function to its members or parameters, in order, as C types.
    using Layouts = std::map<std::string, std::string>;
 
-   Layouts layoutsOfTheHeader()
+   Layouts layoutsOf(std::string const& header)
    {
-      std::string const text = withoutComments(file("/include/microrti_core.h"));
+      std::string const text = withoutComments(file(header));
       Layouts layouts;
       std::regex const structure("typedef struct (\\w+) \\{([^}]*)\\} \\w+;");
       for (std::sregex_iterator it(text.begin(), text.end(), structure), end; it != end; ++it) {
@@ -163,7 +167,7 @@ namespace
 
    Layouts layoutsOfTheCore()
    {
-      std::string const text = file("/src/ffi.rs");
+      std::string const text = file(CORE);
       std::map<std::string, std::string> const names{
          {"Input", "mrti_bytes"},       {"Buffer", "mrti_buffer"},     {"Pair", "mrti_pair"},
          {"Carried", "mrti_message"},   {"Callback", "mrti_received"}, {"Receiver", "mrti_receiver"},
@@ -183,11 +187,38 @@ namespace
       }
       return layouts;
    }
+
+   // Name of a constant to its value.
+   std::map<std::string, std::string> constantsOf(std::string const& header)
+   {
+      std::string const text = withoutComments(file(header));
+      std::regex const constant("#define (MRTI_\\w+)[ \t]+([^\r\n]*)");
+      std::map<std::string, std::string> constants;
+      for (std::sregex_iterator it(text.begin(), text.end(), constant), end; it != end; ++it) {
+         constants[(*it)[1]] = squeeze((*it)[2]);
+      }
+      return constants;
+   }
+
+   // What of `before` is not in `now`, or not the same there; empty when everything is.
+   std::string changes(std::map<std::string, std::string> const& before, std::map<std::string, std::string> const& now)
+   {
+      std::string text;
+      for (auto const& one : before) {
+         auto const same = now.find(one.first);
+         if (same == now.end()) {
+            text += one.first + " is gone\n";
+         } else if (same->second != one.second) {
+            text += one.first + ": " + one.second + "\n   is now " + same->second + "\n";
+         }
+      }
+      return text;
+   }
 }
 
 TEST_CASE("the structures and the types of functions of the header are those of the core")
 {
-   Layouts const header = layoutsOfTheHeader();
+   Layouts const header = layoutsOf(HEADER);
    Layouts const defined = layoutsOfTheCore();
    CHECK(header.size() == 9);
    for (auto const& layout : header) {
@@ -200,8 +231,8 @@ TEST_CASE("the structures and the types of functions of the header are those of 
 
 TEST_CASE("the header declares the functions the core defines, with the same types")
 {
-   Functions const header = ofTheHeader();
-   Functions const defined = ofTheCore();
+   Functions const header = functionsOf(HEADER);
+   Functions const defined = functionsOfTheCore();
    CHECK(header.size() > 30);
    for (auto const& function : header) {
       CAPTURE(function.first);
@@ -212,6 +243,21 @@ TEST_CASE("the header declares the functions the core defines, with the same typ
       CAPTURE(function.first);
       CHECK(header.count(function.first) == 1);
    }
+}
+
+// The libraries of that release may meet this core. A signature or a structure that has to change takes a new name.
+TEST_CASE("what the last release declared is still there, unchanged")
+{
+   Functions const functions = functionsOf(RELEASED);
+   CHECK(functions.size() > 40);
+   CHECK(changes(functions, functionsOf(HEADER)) == "");
+   Layouts const layouts = layoutsOf(RELEASED);
+   CHECK(layouts.size() >= 4);
+   CHECK(changes(layouts, layoutsOf(HEADER)) == "");
+   std::map<std::string, std::string> constants = constantsOf(RELEASED);
+   CHECK(constants.size() > 5);
+   CHECK(constants.erase("MRTI_ABI_VERSION") == 1);
+   CHECK(changes(constants, constantsOf(HEADER)) == "");
 }
 
 TEST_CASE("the core linked to the tests is the one of the header")

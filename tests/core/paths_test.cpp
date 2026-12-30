@@ -90,7 +90,8 @@ namespace
          receiver.receive = asMessages ? nullptr : &countAndReceive;
          CoreBuffer result;
          CoreBuffer failure;
-         check(mrti_connect(mock.id(), MRTI_EVOKED, &receiver, notGiven(), notGiven(), result.out(), failure.out()),
+         check(mrti_connect_receiver(mock.id(), MRTI_EVOKED, &receiver, notGiven(), notGiven(), result.out(),
+                                     failure.out()),
                failure);
          mock.join();
       }
@@ -507,7 +508,7 @@ namespace
          receiver.receive = asMessages ? nullptr : receiver.receive;
          CoreBuffer result;
          CoreBuffer failure;
-         check(mrti_connect(id, MRTI_EVOKED, &receiver, notGiven(), notGiven(), result.out(), failure.out()),
+         check(mrti_connect_receiver(id, MRTI_EVOKED, &receiver, notGiven(), notGiven(), result.out(), failure.out()),
                failure);
       }
    };

@@ -8,7 +8,7 @@
 //! * an [`Input`] with a non-null `data` points to `length` readable octets for the duration of the call;
 //! * an output pointer is null or valid for a write, and a [`Buffer`] is zero-initialized or was filled by
 //!   this library and not released since;
-//! * the functions and the context given to [`mrti_connect`] may be used from any thread until the release
+//! * the functions and the context given to [`mrti_connect_receiver`] may be used from any thread until the release
 //!   function is called, and the release function calls nothing of this library.
 //!
 //! A thread that has called `exit` can no longer use the client itself once its thread-local data is
@@ -670,7 +670,7 @@ struct Sink {
     context: *mut c_void,
 }
 
-// SAFETY: the caller of `mrti_connect` promises functions and a context that any thread may use.
+// SAFETY: the caller of `mrti_connect_receiver` promises functions and a context that any thread may use.
 unsafe impl Send for Sink {}
 // SAFETY: as above; the client delivers one callback at a time.
 unsafe impl Sync for Sink {}
@@ -797,9 +797,9 @@ fn credentials(bytes: Option<&[u8]>) -> RtiResult<Option<Credentials>> {
     Ok(Some(Credentials::new(wire.r#type, wire.data)))
 }
 
-/// `mrti_connect`
+/// `mrti_connect_receiver`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mrti_connect(
+pub unsafe extern "C" fn mrti_connect_receiver(
     ambassador: i64,
     callback_model: i32,
     receiver: *const Receiver,
@@ -851,6 +851,34 @@ pub unsafe extern "C" fn mrti_connect(
             };
             fill(result, wire.encode_to_vec());
             Ok(())
+        })
+    }
+}
+
+/// `mrti_connect`, for the C++ library of a version that has nothing else: it did not ask for the version of the
+/// core before, and takes this failure like any other.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mrti_connect(
+    _ambassador: i64,
+    _callback_model: i32,
+    deliver: Option<Deliver>,
+    release: Option<Release>,
+    context: *mut c_void,
+    _configuration: Input,
+    _credentials: Input,
+    _result: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // The context is released here as well.
+    let sink = Sink::new(&Receiver { deliver, receive: None, release, context });
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, move || {
+            drop(sink);
+            Err(RtiError::internal(format!(
+                "the core of the library is of another version: interface {ABI_VERSION} instead of 3 or 2"
+            )))
         })
     }
 }

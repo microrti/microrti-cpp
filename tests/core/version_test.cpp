@@ -70,10 +70,10 @@ extern "C"
    {
       called.push_back("mrti_ambassador_free");
    }
-   int32_t mrti_connect(int64_t, int32_t, mrti_receiver const*, mrti_bytes, mrti_bytes, mrti_buffer*,
+   int32_t mrti_connect_receiver(int64_t, int32_t, mrti_receiver const*, mrti_bytes, mrti_bytes, mrti_buffer*,
                                  mrti_buffer*)
    {
-      return refused("mrti_connect");
+      return refused("mrti_connect_receiver");
    }
    int32_t mrti_disconnect(int64_t, mrti_buffer*)
    {
