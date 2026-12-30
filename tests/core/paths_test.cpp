@@ -6,12 +6,17 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <RTI/NullFederateAmbassador.h>
+#include <RTI/time/HLAfloat64Interval.h>
+#include <RTI/time/HLAfloat64Time.h>
 
+#include "core/ambassador.h"
 #include "core/codec.h"
 #include "core/delivery.h"
 #include "core/failure.h"
@@ -281,16 +286,7 @@ namespace
       return Schema::get().alternative("CallRequest", request).number;
    }
 
-   std::string requestSeenBy(Mock& mock)
-   {
-      std::string all;
-      for (Mock::Request const& request : mock.requests()) {
-         all += request.type + ": " + request.content;
-      }
-      return all;
-   }
-
-   Came withoutAMessage(Mock& mock, std::string const& request, Arguments const& given)
+   Came withoutAMessage(std::int64_t ambassador, std::string const& request, Arguments const& given)
    {
       bool const update = request.compare(0, 6, "Update") == 0;
       AttributeHandleValueMap const attributes = update ? ofAttributes(given.values) : AttributeHandleValueMap();
@@ -304,12 +300,11 @@ namespace
       CoreBuffer response;
       CoreBuffer failure;
       std::int32_t const outcome =
-         mrti_send(mock.id(), numberOfRequest(request), &message, response.out(), failure.out());
-      return Came{outcome, textOf(failure), response.octets().data != nullptr, textOf(response),
-                  requestSeenBy(mock)};
+         mrti_send(ambassador, numberOfRequest(request), &message, response.out(), failure.out());
+      return Came{outcome, textOf(failure), response.octets().data != nullptr, textOf(response), std::string()};
    }
 
-   Came asAMessage(Mock& mock, std::string const& request, Arguments const& given)
+   Came asAMessage(std::int64_t ambassador, std::string const& request, Arguments const& given)
    {
       AttributeHandleValueMap const attributes = ofAttributes(given.values);
       Writer writer;
@@ -338,9 +333,20 @@ namespace
       CoreBuffer response;
       CoreBuffer failure;
       std::int32_t const outcome =
-         mrti_call(mock.id(), pieces.data(), pieces.size(), response.out(), failure.out());
-      return Came{outcome, textOf(failure), response.octets().data != nullptr, textOf(response),
-                  requestSeenBy(mock)};
+         mrti_call(ambassador, pieces.data(), pieces.size(), response.out(), failure.out());
+      return Came{outcome, textOf(failure), response.octets().data != nullptr, textOf(response), std::string()};
+   }
+
+   typedef Came (*Path)(std::int64_t, std::string const&, Arguments const&);
+
+   // The service on a link where the test sees the request.
+   Came seen(Path path, Mock& mock, std::string const& request, Arguments const& given)
+   {
+      Came came = path(mock.id(), request, given);
+      for (Mock::Request const& made : mock.requests()) {
+         came.request += made.type + ": " + made.content;
+      }
+      return came;
    }
 
    // The same outcome on both paths. Without a message, a response that says nothing but its name stays empty.
@@ -397,10 +403,10 @@ TEST_CASE("a service makes the same request on both paths")
       for (Arguments const& given : everyArguments()) {
          CAPTURE(given.values.size());
          CAPTURE(given.tag.size());
-         Came const direct = withoutAMessage(mock, request, given);
+         Came const direct = seen(withoutAMessage, mock, request, given);
          CHECK(direct.outcome == MRTI_OK);
          CHECK(!direct.request.empty());
-         checkSame(request, direct, asAMessage(mock, request, given));
+         checkSame(request, direct, seen(asAMessage, mock, request, given));
       }
    }
 }
@@ -441,11 +447,11 @@ TEST_CASE("the answer to a service is the same on both paths")
          }
          for (std::string const& answer : answers) {
             CAPTURE(answer);
-            auto const answered = [&](Came (*call)(Mock&, std::string const&, Arguments const&)) {
+            auto const answered = [&](Path path) {
                if (state != 0) {
                   mock.replyOctets(answer);
                }
-               return call(mock, request, Arguments());
+               return seen(path, mock, request, Arguments());
             };
             Came const direct = answered(withoutAMessage);
             // The core lets no answer through that is none.
@@ -454,4 +460,301 @@ TEST_CASE("the answer to a service is the same on both paths")
          }
       }
    }
+}
+
+// ---- A federation ----
+
+namespace
+{
+   // A federate of the RTI inside the process whose callbacks take one of the two paths.
+   class Member
+   {
+   public:
+      Recorder recorder;
+      std::int64_t id = 0;
+      std::unique_ptr<RTIambassador> rti;
+
+      explicit Member(std::int64_t embedded)
+      {
+         CoreBuffer failure;
+         check(mrti_ambassador_new_embedded(embedded, &id, failure.out()), failure);
+         rti.reset(new Ambassador(id));
+      }
+
+      void connect(bool asMessages)
+      {
+         mrti_receiver receiver = newReceiver(id, recorder);
+         receiver.receive = asMessages ? nullptr : receiver.receive;
+         CoreBuffer result;
+         CoreBuffer failure;
+         check(mrti_connect(id, MRTI_EVOKED, &receiver, notGiven(), notGiven(), result.out(), failure.out()),
+               failure);
+      }
+   };
+
+   // One service and what came of it, or the callbacks of a federate.
+   struct Step
+   {
+      std::string what;
+      std::string request;
+      Came came;
+      std::string callbacks;
+   };
+
+   // A federation execution on an RTI of its own: a sender in every state a service can meet, and a receiver. What
+   // happens depends on nothing else than the services, so a second play has the same steps.
+   class Play
+   {
+   public:
+      std::vector<Step> steps;
+
+      explicit Play(bool asMessages) : _asMessages(asMessages), _embedded(newEmbedded())
+      {
+         play();
+      }
+      ~Play()
+      {
+         _sender.rti.reset();
+         _receiver.rti.reset();
+         mrti_embedded_free(_embedded);
+      }
+      Play(Play const&) = delete;
+      Play& operator=(Play const&) = delete;
+
+   private:
+      bool const _asMessages;
+      std::int64_t const _embedded;
+      Member _sender{_embedded};
+      Member _receiver{_embedded};
+      InteractionClassHandle _hail;
+      InteractionClassHandle _tick;
+      ParameterHandle _said;
+      ObjectInstanceHandle _car;
+      AttributeHandle _name;
+      AttributeHandle _position;
+      RegionHandle _region;
+      RegionHandle _ofTheReceiver;
+      double _now = 0;
+
+      static std::int64_t newEmbedded()
+      {
+         std::int64_t embedded = 0;
+         CoreBuffer failure;
+         check(mrti_embedded_new(notGiven(), 0, &embedded, failure.out()), failure);
+         return embedded;
+      }
+
+      template <class T>
+      static std::string octets(T const& value)
+      {
+         Octets const data = octetsOf(value);
+         return std::string(reinterpret_cast<char const*>(data.data), data.size);
+      }
+
+      static std::string encoded(double time)
+      {
+         return octets(HLAfloat64Time(time).encode());
+      }
+
+      void callbacks(std::string const& state)
+      {
+         for (Member* const member : {&_sender, &_receiver}) {
+            while (member->rti->evokeCallback(0)) {
+            }
+            for (Called const& call : member->recorder.calls) {
+               std::string text = call.message;
+               for (auto const& field : call.fields) {
+                  text += "\n  " + field.first + " = " + field.second;
+               }
+               steps.push_back(Step{state + (member == &_sender ? ", sender" : ", receiver"), "", Came(), text});
+            }
+            member->recorder.calls.clear();
+         }
+      }
+
+      // Every service, rightly and wrongly.
+      void services(std::string const& state)
+      {
+         for (std::string const& request : SENT) {
+            bool const update = request.compare(0, 6, "Update") == 0;
+            Arguments right;
+            right.subject = update ? octets(_car) : octets(_hail);
+            right.values[update ? makeHandle<ParameterHandle>(octetsOf(_position)) : _said] =
+               VariableLengthData("value", 5);
+            right.regions = {_region};
+            right.time = encoded(_now + 10);
+            std::vector<std::pair<std::string, Arguments>> all{{"right", right}};
+            auto const but = [&](std::string const& what) -> Arguments& {
+               all.emplace_back(what, right);
+               return all.back().second;
+            };
+            but("no values, no tag").values.clear();
+            all.back().second.tag.clear();
+            but("large").values.begin()->second = VariableLengthData(std::string(5000, 'l').data(), 5000);
+            but("unknown subject").subject = "unknown";
+            but("no subject").subject.clear();
+            but("class without the parameter").subject = octets(_tick);
+            but("unknown value").values[sample<ParameterHandle>(3)] = VariableLengthData("x", 1);
+            but("time gone by").time = encoded(-1);
+            but("no time").time.clear();
+            but("odd time").time = "odd";
+            but("unknown region").regions = {sample<RegionHandle>(3)};
+            but("region of the receiver").regions = {_ofTheReceiver};
+            but("no region").regions.clear();
+            // A region has no sense for a class without its dimension.
+            but("region out of context").subject = octets(_tick);
+            all.back().second.values.clear();
+            for (auto const& given : all) {
+               Path const path = _asMessages ? asAMessage : withoutAMessage;
+               steps.push_back(Step{state + ", " + request + ", " + given.first, request,
+                                    path(_sender.id, request, given.second), ""});
+            }
+         }
+      }
+
+      void step(std::string const& state)
+      {
+         services(state);
+         callbacks(state);
+      }
+
+      void play()
+      {
+         RTIambassador& sender = *_sender.rti;
+         RTIambassador& receiver = *_receiver.rti;
+         services("not connected");
+         _sender.connect(_asMessages);
+         _receiver.connect(_asMessages);
+         step("connected");
+         sender.createFederationExecution(L"Twins", fromUtf8(MICRORTI_SOURCE_DIR "/tests/core/foms/Fleet.xml"));
+         sender.joinFederationExecution(L"sender", L"test", L"Twins");
+         receiver.joinFederationExecution(L"receiver", L"test", L"Twins");
+         _hail = sender.getInteractionClassHandle(L"Hail");
+         _tick = sender.getInteractionClassHandle(L"Tick");
+         _said = sender.getParameterHandle(_hail, L"Text");
+         ObjectClassHandle const vehicle = sender.getObjectClassHandle(L"Vehicle");
+         _name = sender.getAttributeHandle(vehicle, L"Name");
+         _position = sender.getAttributeHandle(vehicle, L"Position");
+         DimensionHandleSet const sector{sender.getDimensionHandle(L"Sector")};
+         for (Member* const member : {&_sender, &_receiver}) {
+            RegionHandle const region = member->rti->createRegion(sector);
+            member->rti->setRangeBounds(region, *sector.begin(), RangeBounds(10, 20));
+            member->rti->commitRegionModifications(RegionHandleSet{region});
+            (member == &_sender ? _region : _ofTheReceiver) = region;
+         }
+         step("joined");
+
+         AttributeHandleSet const attributes{_name, _position};
+         sender.publishObjectClassAttributes(vehicle, attributes);
+         sender.publishInteractionClass(_hail);
+         sender.publishInteractionClass(_tick);
+         receiver.setConveyRegionDesignatorSetsSwitch(true);
+         receiver.subscribeObjectClassAttributes(vehicle, attributes);
+         receiver.subscribeInteractionClass(_hail);
+         _car = sender.registerObjectInstanceWithRegions(
+            vehicle, AttributeHandleSetRegionHandleSetPairVector{{attributes, RegionHandleSet{_region}}});
+         step("published");
+         sender.unconditionalAttributeOwnershipDivestiture(_car, AttributeHandleSet{_position},
+                                                           VariableLengthData());
+         step("position not owned");
+         sender.attributeOwnershipAcquisitionIfAvailable(_car, AttributeHandleSet{_position}, VariableLengthData());
+         callbacks("position owned");
+
+         sender.changeInteractionOrderType(_hail, TIMESTAMP);
+         receiver.enableTimeConstrained();
+         sender.enableTimeRegulation(HLAfloat64Interval(1));
+         callbacks("time regulated");
+         sender.changeInteractionOrderType(_hail, TIMESTAMP);
+         _now = 10;
+         step("regulating");
+         receiver.nextMessageRequest(HLAfloat64Time(50));
+         callbacks("the first messages");
+         receiver.timeAdvanceRequest(HLAfloat64Time(20.5));
+         callbacks("the receiver ahead of the sender");
+         // The sender would have to advance to the time of the receiver first, and nobody regulates it.
+         sender.disableTimeRegulation();
+         sender.enableTimeConstrained();
+         callbacks("nobody regulating");
+         sender.enableTimeRegulation(HLAfloat64Interval(0));
+         step("regulation pending");
+         sender.disableTimeConstrained();
+         receiver.enableTimeRegulation(HLAfloat64Interval(1));
+         callbacks("both regulating");
+         // The sender would have to wait for the receiver.
+         sender.timeAdvanceRequest(HLAfloat64Time(100));
+         sender.enableTimeConstrained();
+         _now = 100;
+         step("constraint pending");
+         receiver.nextMessageRequest(HLAfloat64Time(99.5));
+         callbacks("both constrained");
+         step("advancing");
+         receiver.flushQueueRequest(HLAfloat64Time(99.7));
+         callbacks("every message");
+         receiver.timeAdvanceRequest(HLAfloat64Time(2000));
+         callbacks("advanced");
+
+         sender.requestFederationSave(L"twins");
+         step("save");
+         for (Member* const member : {&_sender, &_receiver}) {
+            member->rti->federateSaveBegun();
+            member->rti->federateSaveComplete();
+         }
+         callbacks("saved");
+         sender.requestFederationRestore(L"twins");
+         step("restore");
+         for (Member* const member : {&_sender, &_receiver}) {
+            member->rti->federateRestoreComplete();
+         }
+         step("restored");
+         sender.resignFederationExecution(CANCEL_THEN_DELETE_THEN_DIVEST);
+         step("resigned");
+      }
+   };
+}
+
+TEST_CASE("a federation goes the same way on both paths, whatever its state")
+{
+   Play const direct(false);
+   Play const messages(true);
+   REQUIRE(direct.steps.size() == messages.steps.size());
+   std::set<std::string> raised;
+   std::set<std::string> done;
+   std::string received;
+   for (std::size_t i = 0; i < direct.steps.size(); ++i) {
+      Step const& step = direct.steps[i];
+      CAPTURE(step.what);
+      CHECK(step.what == messages.steps[i].what);
+      CHECK(step.callbacks == messages.steps[i].callbacks);
+      received += step.callbacks + "\n";
+      if (!step.request.empty()) {
+         Came const& came = messages.steps[i].came;
+         checkSame(step.request, step.came, came);
+         std::vector<WireField> const answer = splitMessage(came.response);
+         if (came.outcome != MRTI_OK) {
+            raised.insert(came.failure.substr(0, came.failure.find('\n')));
+         } else if (answer.at(0).number == 1) {
+            raised.insert(splitMessage(answer[0].content).at(0).content);
+         } else {
+            done.insert(step.request);
+         }
+      }
+   }
+   // The play did go through everything these services and callbacks have.
+   CHECK(done == std::set<std::string>(SENT.begin(), SENT.end()));
+   for (char const* const name :
+        {"NotConnected", "FederateNotExecutionMember", "SaveInProgress", "RestoreInProgress",
+         "InteractionClassNotDefined", "InteractionParameterNotDefined", "InteractionClassNotPublished",
+         "ObjectInstanceNotKnown", "AttributeNotDefined", "AttributeNotOwned", "InvalidLogicalTime",
+         "LogicalTimeAlreadyPassed", "InTimeAdvancingState", "RequestForTimeRegulationPending",
+         "RequestForTimeConstrainedPending", "InvalidRegion", "RegionNotCreatedByThisFederate",
+         "InvalidRegionContext"}) {
+      CAPTURE(name);
+      CHECK(raised.count(name) == 1);
+   }
+   for (std::string const& type : RECEIVED) {
+      CAPTURE(type);
+      CHECK(received.find(type + "\n") != std::string::npos);
+   }
+   CHECK(received.find("optionalRetraction = {") != std::string::npos);
+   CHECK(received.find("optionalSentRegions = {") != std::string::npos);
 }
