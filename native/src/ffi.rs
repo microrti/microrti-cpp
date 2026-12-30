@@ -628,6 +628,7 @@ pub struct Carried {
     values: *const Pair,
     count: usize,
     tag: Input,
+    time: Input,
 }
 
 /// `mrti_received`: a callback with values.
@@ -637,6 +638,9 @@ pub struct Callback {
     message: Carried,
     transportation: Input,
     producer: Input,
+    sent_order: i32,
+    received_order: i32,
+    retraction: Input,
 }
 
 /// `mrti_receive`
@@ -700,7 +704,7 @@ impl Sink {
     }
 
     /// Delivers a callback with values, which stay where they are.
-    fn receive(&self, receive: Receive, received: &Received, time: Input) -> Option<String> {
+    fn receive(&self, receive: Receive, received: &Received, time_name: Input) -> Option<String> {
         const FEW: usize = 8;
         let none = Pair { handle: Input::lend(None), value: Input::lend(None) };
         let (mut few, mut many) = ([none; FEW], Vec::new());
@@ -724,13 +728,17 @@ impl Sink {
                 values: pairs.as_ptr(),
                 count,
                 tag: Input::lend(Some(received.tag)),
+                time: Input::lend(received.timed.time),
             },
             transportation: Input::lend(received.transportation),
             producer: Input::lend(received.producer),
+            sent_order: received.timed.sent_order,
+            received_order: received.timed.received_order,
+            retraction: Input::lend(received.timed.retraction),
         };
         self.call(|context, failure| {
             // SAFETY: as in `deliver`; the pairs outlive the call as well.
-            unsafe { receive(context, &raw const callback, time, failure) };
+            unsafe { receive(context, &raw const callback, time_name, failure) };
         })
     }
 
@@ -1056,6 +1064,7 @@ pub unsafe extern "C" fn mrti_send(
                 subject: message.subject.optional().unwrap_or_default(),
                 values: pairs(message.values, message.count),
                 tag: message.tag.optional().unwrap_or_default(),
+                time: message.time.optional().unwrap_or_default(),
             };
             let answer = ambassador.call(values::request(service, sent)?)?;
             if !values::is_done(service, &answer) {

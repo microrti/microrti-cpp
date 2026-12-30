@@ -587,10 +587,14 @@ namespace microrti
          }
       }
 
+      VariableLengthData Ambassador::encoded(LogicalTime const& time) const
+      {
+         return isOf(timeNameOfMember(), time.implementationName()) ? encodedOrNothing(time) : VariableLengthData();
+      }
+
       void Ambassador::writeTime(Writer& request, int field, LogicalTime const& time) const
       {
-         VariableLengthData const octets =
-            isOf(timeNameOfMember(), time.implementationName()) ? encodedOrNothing(time) : VariableLengthData();
+         VariableLengthData const octets = encoded(time);
          writeData(request, field, octetsOf(octets));
       }
 

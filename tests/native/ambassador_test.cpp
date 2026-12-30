@@ -576,7 +576,7 @@ TEST_CASE("the octets of a service with values may change once it has returned")
          field(1, field(1, subject)) + field(2, values) + (size == 0 ? std::string() : field(3, tag));
       Buffer response;
       Buffer failure;
-      mrti_message const message{lend(subject), &pair, 1, lend(tag)};
+      mrti_message const message{lend(subject), &pair, 1, lend(tag), nothing};
       CHECK(mrti_send(rti.id, sendInteraction, &message, response, failure) == MRTI_OK);
       CHECK_FALSE(response.given());
       CHECK_FALSE(failure.given());

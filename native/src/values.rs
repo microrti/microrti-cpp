@@ -9,8 +9,9 @@ use microrti_client::proto::call_response::CallResponse as Answer;
 use microrti_client::proto::callback_request::CallbackRequest as Callback;
 use microrti_client::proto::{
     AttributeHandle, AttributeHandleValue, AttributeHandleValueMap, CallRequest, CallResponse,
-    CallbackRequest, InteractionClassHandle, ObjectInstanceHandle, ParameterHandle, ParameterHandleValue,
-    ParameterHandleValueMap, SendInteractionRequest, UpdateAttributeValuesRequest,
+    CallbackRequest, InteractionClassHandle, LogicalTime, ObjectInstanceHandle, ParameterHandle,
+    ParameterHandleValue, ParameterHandleValueMap, SendInteractionRequest, SendInteractionWithTimeRequest,
+    UpdateAttributeValuesRequest, UpdateAttributeValuesWithTimeRequest,
 };
 use microrti_client::{RtiError, RtiResult};
 use prost::bytes::Bytes;
@@ -19,11 +20,15 @@ use crate::pieces::LENT_FROM;
 
 // The numbers of alternatives of `CallRequest`.
 const UPDATE_ATTRIBUTE_VALUES: i32 = 62;
+const UPDATE_ATTRIBUTE_VALUES_WITH_TIME: i32 = 63;
 const SEND_INTERACTION: i32 = 64;
+const SEND_INTERACTION_WITH_TIME: i32 = 65;
 
 // The numbers of alternatives of `CallbackRequest`.
 const REFLECT_ATTRIBUTE_VALUES: i32 = 31;
+const REFLECT_ATTRIBUTE_VALUES_WITH_TIME: i32 = 32;
 const RECEIVE_INTERACTION: i32 = 33;
+const RECEIVE_INTERACTION_WITH_TIME: i32 = 34;
 
 /// What a service sends. The values are pairs of a handle and its value.
 pub struct Sent<'a, V> {
@@ -31,6 +36,8 @@ pub struct Sent<'a, V> {
     pub subject: &'a [u8],
     pub values: V,
     pub tag: &'a [u8],
+    /// Of the services that have one.
+    pub time: &'a [u8],
 }
 
 /// The octets of a request, which outlive the call: the small ones side by side in one allocation, each large
@@ -87,7 +94,7 @@ where
     V: Iterator<Item = (&'a [u8], &'a [u8])> + Clone,
 {
     let values = sent.values.clone().flat_map(|(handle, value)| [handle, value]);
-    let mut copies = Copies::of([sent.subject].into_iter().chain(values).chain([sent.tag]));
+    let mut copies = Copies::of([sent.subject].into_iter().chain(values).chain([sent.tag, sent.time]));
     // The fields take their octets in the order of `Copies::of`.
     let request = match service {
         UPDATE_ATTRIBUTE_VALUES => Service::UpdateAttributeValuesRequest(UpdateAttributeValuesRequest {
@@ -95,17 +102,34 @@ where
             attribute_values: Some(copies.attributes(sent.values)),
             user_supplied_tag: copies.next(sent.tag),
         }),
+        UPDATE_ATTRIBUTE_VALUES_WITH_TIME => {
+            Service::UpdateAttributeValuesWithTimeRequest(UpdateAttributeValuesWithTimeRequest {
+                object_instance: Some(ObjectInstanceHandle { data: copies.next(sent.subject) }),
+                attribute_values: Some(copies.attributes(sent.values)),
+                user_supplied_tag: copies.next(sent.tag),
+                time: Some(LogicalTime { data: copies.next(sent.time) }),
+            })
+        }
         SEND_INTERACTION => Service::SendInteractionRequest(SendInteractionRequest {
             interaction_class: Some(InteractionClassHandle { data: copies.next(sent.subject) }),
             parameter_values: Some(copies.parameters(sent.values)),
             user_supplied_tag: copies.next(sent.tag),
         }),
+        SEND_INTERACTION_WITH_TIME => {
+            Service::SendInteractionWithTimeRequest(SendInteractionWithTimeRequest {
+                interaction_class: Some(InteractionClassHandle { data: copies.next(sent.subject) }),
+                parameter_values: Some(copies.parameters(sent.values)),
+                user_supplied_tag: copies.next(sent.tag),
+                time: Some(LogicalTime { data: copies.next(sent.time) }),
+            })
+        }
         other => return Err(RtiError::internal(format!("the service {other} sends no values"))),
     };
     Ok(CallRequest { call_request: Some(request) })
 }
 
-/// Whether the answer to one of these services says no more than that the RTI has done it.
+/// Whether the answer to one of these services says no more than that the RTI has done it. That to a service with
+/// a logical time says whether the message can be retracted.
 pub fn is_done(service: i32, answer: &CallResponse) -> bool {
     matches!(
         (service, &answer.call_response),
@@ -124,6 +148,16 @@ pub struct Received<'a> {
     pub tag: &'a [u8],
     pub transportation: Option<&'a [u8]>,
     pub producer: Option<&'a [u8]>,
+    pub timed: Timed<'a>,
+}
+
+/// What a callback with a logical time has besides.
+#[derive(Default)]
+pub struct Timed<'a> {
+    pub time: Option<&'a [u8]>,
+    pub sent_order: i32,
+    pub received_order: i32,
+    pub retraction: Option<&'a [u8]>,
 }
 
 /// The pairs of a handle and its value.
@@ -132,7 +166,22 @@ pub enum Values<'a> {
     Parameters(&'a [ParameterHandleValue]),
 }
 
+/// The octets of a handle or of a time, which are messages with one field.
+macro_rules! data {
+    ($message:expr) => {
+        $message.as_ref().map(|message| &message.data[..])
+    };
+}
+
 impl<'a> Values<'a> {
+    fn attributes(values: &'a Option<AttributeHandleValueMap>) -> Self {
+        Values::Attributes(values.as_ref().map_or(&[], |map| &map.attribute_handle_value))
+    }
+
+    fn parameters(values: &'a Option<ParameterHandleValueMap>) -> Self {
+        Values::Parameters(values.as_ref().map_or(&[], |map| &map.parameter_handle_value))
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Values::Attributes(values) => values.len(),
@@ -143,43 +192,65 @@ impl<'a> Values<'a> {
     /// Calls `with` with each pair in turn.
     pub fn for_each(&self, mut with: impl FnMut(Option<&'a [u8]>, &'a [u8])) {
         match self {
-            Values::Attributes(values) => values
-                .iter()
-                .for_each(|pair| with(pair.attribute_handle.as_ref().map(|it| &it.data[..]), &pair.value)),
-            Values::Parameters(values) => values
-                .iter()
-                .for_each(|pair| with(pair.parameter_handle.as_ref().map(|it| &it.data[..]), &pair.value)),
+            Values::Attributes(values) => {
+                values.iter().for_each(|pair| with(data!(pair.attribute_handle), &pair.value));
+            }
+            Values::Parameters(values) => {
+                values.iter().for_each(|pair| with(data!(pair.parameter_handle), &pair.value));
+            }
         }
     }
+}
+
+/// The parts that the messages of these callbacks all have, and then those of `timed`.
+macro_rules! received {
+    ($callback:expr, $message:ident, $subject:ident, $values:expr, $timed:expr) => {
+        Received {
+            callback: $callback,
+            subject: data!($message.$subject),
+            values: $values,
+            tag: &$message.user_supplied_tag,
+            transportation: data!($message.transportation_type),
+            producer: data!($message.producing_federate),
+            timed: $timed,
+        }
+    };
+}
+
+macro_rules! timed {
+    ($message:ident) => {
+        Timed {
+            time: data!($message.time),
+            sent_order: $message.sent_order_type,
+            received_order: $message.received_order_type,
+            retraction: data!($message.optional_retraction),
+        }
+    };
 }
 
 impl<'a> Received<'a> {
     /// The callback, if it is one of these.
     pub fn of(request: &'a CallbackRequest) -> Option<Self> {
-        match request.callback_request.as_ref()? {
-            // What they carry besides is for the path of the messages.
-            Callback::ReflectAttributeValues(it) if it.optional_sent_regions.is_none() => Some(Received {
-                callback: REFLECT_ATTRIBUTE_VALUES,
-                subject: it.object_instance.as_ref().map(|handle| &handle.data[..]),
-                values: Values::Attributes(
-                    it.attribute_values.as_ref().map_or(&[], |map| &map.attribute_handle_value),
-                ),
-                tag: &it.user_supplied_tag,
-                transportation: it.transportation_type.as_ref().map(|handle| &handle.data[..]),
-                producer: it.producing_federate.as_ref().map(|handle| &handle.data[..]),
-            }),
-            Callback::ReceiveInteraction(it) if it.optional_sent_regions.is_none() => Some(Received {
-                callback: RECEIVE_INTERACTION,
-                subject: it.interaction_class.as_ref().map(|handle| &handle.data[..]),
-                values: Values::Parameters(
-                    it.parameter_values.as_ref().map_or(&[], |map| &map.parameter_handle_value),
-                ),
-                tag: &it.user_supplied_tag,
-                transportation: it.transportation_type.as_ref().map(|handle| &handle.data[..]),
-                producer: it.producing_federate.as_ref().map(|handle| &handle.data[..]),
-            }),
-            _ => None,
-        }
+        // The regions they carry are for the path of the messages.
+        Some(match request.callback_request.as_ref()? {
+            Callback::ReflectAttributeValues(it) if it.optional_sent_regions.is_none() => {
+                let values = Values::attributes(&it.attribute_values);
+                received!(REFLECT_ATTRIBUTE_VALUES, it, object_instance, values, Timed::default())
+            }
+            Callback::ReflectAttributeValuesWithTime(it) if it.optional_sent_regions.is_none() => {
+                let values = Values::attributes(&it.attribute_values);
+                received!(REFLECT_ATTRIBUTE_VALUES_WITH_TIME, it, object_instance, values, timed!(it))
+            }
+            Callback::ReceiveInteraction(it) if it.optional_sent_regions.is_none() => {
+                let values = Values::parameters(&it.parameter_values);
+                received!(RECEIVE_INTERACTION, it, interaction_class, values, Timed::default())
+            }
+            Callback::ReceiveInteractionWithTime(it) if it.optional_sent_regions.is_none() => {
+                let values = Values::parameters(&it.parameter_values);
+                received!(RECEIVE_INTERACTION_WITH_TIME, it, interaction_class, values, timed!(it))
+            }
+            _ => return None,
+        })
     }
 }
 
@@ -190,14 +261,20 @@ mod tests {
     use super::*;
 
     const LARGE: usize = LENT_FROM;
-    const SERVICES: [i32; 2] = [UPDATE_ATTRIBUTE_VALUES, SEND_INTERACTION];
+    const SERVICES: [i32; 4] = [
+        UPDATE_ATTRIBUTE_VALUES,
+        UPDATE_ATTRIBUTE_VALUES_WITH_TIME,
+        SEND_INTERACTION,
+        SEND_INTERACTION_WITH_TIME,
+    ];
 
     fn sent<'a>(
         subject: &'a [u8],
         values: &'a [(Vec<u8>, Vec<u8>)],
         tag: &'a [u8],
     ) -> Sent<'a, impl Iterator<Item = (&'a [u8], &'a [u8])> + Clone> {
-        Sent { subject, values: values.iter().map(|(handle, value)| (&handle[..], &value[..])), tag }
+        let values = values.iter().map(|(handle, value)| (&handle[..], &value[..]));
+        Sent { subject, values, tag, time: b"time" }
     }
 
     /// The number of the field a message with one alternative begins with.
@@ -220,7 +297,9 @@ mod tests {
         }
         for callback in [
             Callback::ReflectAttributeValues(Default::default()),
+            Callback::ReflectAttributeValuesWithTime(Default::default()),
             Callback::ReceiveInteraction(Default::default()),
+            Callback::ReceiveInteractionWithTime(Default::default()),
         ] {
             let message = CallbackRequest { callback_request: Some(callback) };
             assert_eq!(Received::of(&message).unwrap().callback, number(&message));
@@ -242,10 +321,13 @@ mod tests {
                 for tag in sizes {
                     let values = [(b"one".to_vec(), vec![1; first]), (b"three".to_vec(), vec![2; second])];
                     let tag = vec![3; tag];
-                    let made = request(SEND_INTERACTION, sent(b"class", &values, &tag)).unwrap();
-                    let Some(Service::SendInteractionRequest(made)) = made.call_request else { panic!() };
+                    let made = request(SEND_INTERACTION_WITH_TIME, sent(b"class", &values, &tag)).unwrap();
+                    let Some(Service::SendInteractionWithTimeRequest(made)) = made.call_request else {
+                        panic!()
+                    };
                     assert_eq!(made.interaction_class.unwrap().data, &b"class"[..]);
                     assert_eq!(made.user_supplied_tag, tag);
+                    assert_eq!(made.time.unwrap().data, &b"time"[..]);
                     let pairs = made.parameter_values.unwrap().parameter_handle_value;
                     assert_eq!(pairs.len(), 2);
                     for (pair, (handle, value)) in pairs.iter().zip(&values) {

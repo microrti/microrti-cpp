@@ -86,9 +86,10 @@ namespace microrti
          LentValues& operator=(LentValues const&) = delete;
 
          // A message with these values, valid as long as they are.
-         mrti_message with(Octets subject, Octets tag) const
+         mrti_message with(Octets subject, Octets tag, Octets time = Octets()) const
          {
-            return mrti_message{where(subject), _count > FEW ? _many.data() : _few, _count, where(tag)};
+            mrti_pair const* const pairs = _count > FEW ? _many.data() : _few;
+            return mrti_message{where(subject), pairs, _count, where(tag), where(time)};
          }
 
       private:

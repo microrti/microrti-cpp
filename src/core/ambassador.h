@@ -154,6 +154,8 @@ namespace microrti
 
          // ---- Logical times ----
 
+         // The octets of a time for the RTI: none for a time that is none of the federation execution.
+         VariableLengthData encoded(LogicalTime const& time) const;
          void writeTime(Writer& request, int field, LogicalTime const& time) const;
          void writeTime(Writer& request, int field, LogicalTimeInterval const& interval) const;
          void readTimeInto(Response const& response, LogicalTime& time) const;

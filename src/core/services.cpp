@@ -746,14 +746,11 @@ namespace microrti
             ExceptionId::AttributeNotDefined, ExceptionId::ObjectInstanceNotKnown, ExceptionId::SaveInProgress,
             ExceptionId::RestoreInProgress, ExceptionId::FederateNotExecutionMember, ExceptionId::NotConnected,
             ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(63);
-         writeHandle(request, 1, objectInstance);
-         writeHandleValueMap(request, 2, attributeValues);
-         request.lentOctets(3, octetsOf(userSuppliedTag));
-         writeTime(request, 4, time);
-         request.end(message);
-         Response const response = exchange(request, 64, raised);
+         LentValues const values(attributeValues);
+         VariableLengthData const encodedTime = encoded(time);
+         mrti_message const message = values.with(octetsOf(objectInstance), octetsOf(userSuppliedTag),
+            octetsOf(encodedTime));
+         Response const response = send(63, message, 64, raised);
          return response.read([](Reader r) { return readMessageRetraction(resultMessage(r)); });
       }
 
@@ -779,14 +776,11 @@ namespace microrti
             ExceptionId::InteractionClassNotPublished, ExceptionId::InteractionParameterNotDefined,
             ExceptionId::InteractionClassNotDefined, ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress,
             ExceptionId::FederateNotExecutionMember, ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(65);
-         writeHandle(request, 1, interactionClass);
-         writeHandleValueMap(request, 2, parameterValues);
-         request.lentOctets(3, octetsOf(userSuppliedTag));
-         writeTime(request, 4, time);
-         request.end(message);
-         Response const response = exchange(request, 66, raised);
+         LentValues const values(parameterValues);
+         VariableLengthData const encodedTime = encoded(time);
+         mrti_message const message = values.with(octetsOf(interactionClass), octetsOf(userSuppliedTag),
+            octetsOf(encodedTime));
+         Response const response = send(65, message, 66, raised);
          return response.read([](Reader r) { return readMessageRetraction(resultMessage(r)); });
       }
 

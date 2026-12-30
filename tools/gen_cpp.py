@@ -313,8 +313,13 @@ INVALID_ENUM = {
 
 # The services and the callbacks that carry values, the ones a federate uses most, cross the interface of the core
 # without a message (see mrti_send and mrti_receive in native/include/microrti_core.h).
-SENT_WITHOUT_MESSAGE = {"SendInteractionRequest", "UpdateAttributeValuesRequest"}
-RECEIVED_WITHOUT_MESSAGE = {"ReceiveInteraction", "ReflectAttributeValues"}
+SENT_WITHOUT_MESSAGE = {
+    "UpdateAttributeValuesRequest", "UpdateAttributeValuesWithTimeRequest",
+    "SendInteractionRequest", "SendInteractionWithTimeRequest",
+}  # fmt: skip
+RECEIVED_WITHOUT_MESSAGE = {
+    "ReflectAttributeValues", "ReflectAttributeValuesWithTime", "ReceiveInteraction", "ReceiveInteractionWithTime",
+}  # fmt: skip
 
 # Parameters of callbacks whose field has another name.
 CALLBACK_ALIASES = {"InformAttributeOwnership": {"owner": "federate"}}
@@ -447,14 +452,18 @@ def sending(method, inputs, request, numbers):
     for parameter in inputs.values():
         kind = parameter.kind
         role = ("values" if kind in HANDLE_MAPS else "tag" if kind == "VariableLengthData"
-                else "subject" if kind in HANDLES else None)  # fmt: skip
+                else "time" if kind == "LogicalTime" else "subject" if kind in HANDLES else None)  # fmt: skip
         if role is None or role in parts:
             fail("%s: no place for %s among what mrti_send takes" % (method.signature(), parameter.name))
         parts[role] = parameter.name
-    if set(parts) != {"subject", "values", "tag"}:
+    if set(parts) - {"time"} != {"subject", "values", "tag"}:
         fail("%s lacks what mrti_send takes" % method.signature())
     out = ["LentValues const values(%s);" % parts["values"]]
-    out.append("mrti_message const message = values.with(octetsOf(%s), octetsOf(%s));" % (parts["subject"], parts["tag"]))
+    given = ["octetsOf(%s)" % parts["subject"], "octetsOf(%s)" % parts["tag"]]
+    if "time" in parts:
+        out.append("VariableLengthData const encodedTime = encoded(%s);" % parts["time"])
+        given.append("octetsOf(encodedTime)")
+    out += wrap("mrti_message const message = values.with(", given, "   ", ");")
     response = request[: -len("Request")] + "Response"
     return out, "send(%d, message, %d, raised)" % (number, numbers["CallResponse"][response])
 
@@ -690,6 +699,14 @@ def received_part(parameter):
         return ["auto const %s = handleAt<%s>(%s);" % (name, kind, place)], name
     if kind == "RegionHandleSet" and parameter.mode == "optional":
         return [], "nullptr"
+    if kind == "LogicalTime":
+        return ["std::unique_ptr<LogicalTime> const %s = timeAt(times, message.time);" % name], "given(%s)" % name
+    if kind == "OrderType" and name in ("sentOrderType", "receivedOrderType"):
+        order = "sent_order" if name == "sentOrderType" else "received_order"
+        return ["OrderType const %s = orderType(received.%s);" % (name, order)], name
+    if kind == "MessageRetractionHandle" and parameter.mode == "optional":
+        return (["auto const %s = handleAt<%s>(received.retraction);" % (name, kind)],
+                "%s.isValid() ? &%s : nullptr" % (name, name))  # fmt: skip
     fail("no place for %s among what mrti_receive gives" % name)
 
 
@@ -780,6 +797,11 @@ def generate_callbacks(messages, oneofs, methods, clauses):
         "            }",
         "            return *time;",
         "         }",
+        "",
+        "         std::unique_ptr<LogicalTime> timeAt(CallbackTimes& times, mrti_bytes octets)",
+        "         {",
+        "            return octets.data == nullptr ? nullptr : times.decode(Octets(octets));",
+        "         }",
         "      }",
         "",
         "      // Every alternative of CallbackRequest to its method of the federate ambassador. A field that is absent",
@@ -795,7 +817,7 @@ def generate_callbacks(messages, oneofs, methods, clauses):
         "         }",
         "      }",
         "",
-        "      void dispatch(FederateAmbassador& receiver, mrti_received const& received)",
+        "      void dispatch(FederateAmbassador& receiver, CallbackTimes& times, mrti_received const& received)",
         "      {",
         "         mrti_message const& message = received.message;",
         "         switch (received.callback) {",

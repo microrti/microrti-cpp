@@ -28,6 +28,11 @@ namespace microrti
             }
             return *time;
          }
+
+         std::unique_ptr<LogicalTime> timeAt(CallbackTimes& times, mrti_bytes octets)
+         {
+            return octets.data == nullptr ? nullptr : times.decode(Octets(octets));
+         }
       }
 
       // Every alternative of CallbackRequest to its method of the federate ambassador. A field that is absent
@@ -1261,7 +1266,7 @@ namespace microrti
          }
       }
 
-      void dispatch(FederateAmbassador& receiver, mrti_received const& received)
+      void dispatch(FederateAmbassador& receiver, CallbackTimes& times, mrti_received const& received)
       {
          mrti_message const& message = received.message;
          switch (received.callback) {
@@ -1276,6 +1281,22 @@ namespace microrti
                   producingFederate, nullptr);
                break;
             }
+            case 32: { // ReflectAttributeValuesWithTime (6.11)
+               auto const objectInstance = handleAt<ObjectInstanceHandle>(message.subject);
+               auto const attributeValues = valuesOf<AttributeHandleValueMap>(message);
+               VariableLengthData userSuppliedTag;
+               receive(userSuppliedTag, Octets(message.tag));
+               auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
+               auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               std::unique_ptr<LogicalTime> const time = timeAt(times, message.time);
+               OrderType const sentOrderType = orderType(received.sent_order);
+               OrderType const receivedOrderType = orderType(received.received_order);
+               auto const optionalRetraction = handleAt<MessageRetractionHandle>(received.retraction);
+               receiver.reflectAttributeValues(objectInstance, attributeValues, userSuppliedTag, transportationType,
+                  producingFederate, nullptr, given(time), sentOrderType, receivedOrderType,
+                  optionalRetraction.isValid() ? &optionalRetraction : nullptr);
+               break;
+            }
             case 33: { // ReceiveInteraction (6.13)
                auto const interactionClass = handleAt<InteractionClassHandle>(message.subject);
                auto const parameterValues = valuesOf<ParameterHandleValueMap>(message);
@@ -1285,6 +1306,22 @@ namespace microrti
                auto const producingFederate = handleAt<FederateHandle>(received.producer);
                receiver.receiveInteraction(interactionClass, parameterValues, userSuppliedTag, transportationType,
                   producingFederate, nullptr);
+               break;
+            }
+            case 34: { // ReceiveInteractionWithTime (6.13)
+               auto const interactionClass = handleAt<InteractionClassHandle>(message.subject);
+               auto const parameterValues = valuesOf<ParameterHandleValueMap>(message);
+               VariableLengthData userSuppliedTag;
+               receive(userSuppliedTag, Octets(message.tag));
+               auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
+               auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               std::unique_ptr<LogicalTime> const time = timeAt(times, message.time);
+               OrderType const sentOrderType = orderType(received.sent_order);
+               OrderType const receivedOrderType = orderType(received.received_order);
+               auto const optionalRetraction = handleAt<MessageRetractionHandle>(received.retraction);
+               receiver.receiveInteraction(interactionClass, parameterValues, userSuppliedTag, transportationType,
+                  producingFederate, nullptr, given(time), sentOrderType, receivedOrderType,
+                  optionalRetraction.isValid() ? &optionalRetraction : nullptr);
                break;
             }
             default:

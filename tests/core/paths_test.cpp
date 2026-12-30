@@ -27,8 +27,10 @@ using namespace microrti::internal;
 namespace
 {
    // The alternatives of CallRequest and of CallbackRequest that need no message.
-   std::vector<std::string> const SENT = {"SendInteractionRequest", "UpdateAttributeValuesRequest"};
-   std::vector<std::string> const RECEIVED = {"ReceiveInteraction", "ReflectAttributeValues"};
+   std::vector<std::string> const SENT = {"UpdateAttributeValuesRequest", "UpdateAttributeValuesWithTimeRequest",
+                                          "SendInteractionRequest", "SendInteractionWithTimeRequest"};
+   std::vector<std::string> const RECEIVED = {"ReflectAttributeValues", "ReflectAttributeValuesWithTime",
+                                              "ReceiveInteraction", "ReceiveInteractionWithTime"};
 
    // ---- Callbacks ----
 
@@ -101,6 +103,21 @@ namespace
       return onTheWire(1, onTheWire(1, onTheWire(1, handle)) + onTheWire(2, value));
    }
 
+   // The field with contents that say little or nothing, and with some that no RTI should give it.
+   std::vector<std::string> oddities(Field const& field)
+   {
+      if (Schema::get().isEnum(field.type)) {
+         return {onTheWire(field.number, 0ULL), onTheWire(field.number, 1ULL), onTheWire(field.number, 2ULL),
+                 onTheWire(field.number, ~0ULL)};
+      }
+      std::vector<std::string> all{onTheWire(field.number, std::string())};
+      if (field.type == "LogicalTime" || field.type.find("Handle") + 6 == field.type.size()) {
+         all.push_back(onTheWire(field.number, onTheWire(1, std::string())));
+         all.push_back(onTheWire(field.number, onTheWire(1, "odd")));
+      }
+      return all;
+   }
+
    // Contents of the field with the values, each with its peculiarity.
    std::vector<std::string> valuesOnTheWire()
    {
@@ -156,8 +173,11 @@ TEST_CASE("a callback with values is the same on both paths")
             CAPTURE(field.name);
             std::string const incomplete = without(type, content, field.number);
             same(type, incomplete);
-            // Twice what may come once: the last one counts.
-            same(type, content + onTheWire(field.number, std::string()));
+            for (std::string const& odd : oddities(field)) {
+               same(type, incomplete + odd);
+               // Twice what may come once: the last one counts.
+               same(type, content + odd);
+            }
          }
       }
       same(type, std::string());
@@ -203,9 +223,10 @@ TEST_CASE("what a callback with values throws is told in the same way on both pa
 TEST_CASE("a callback that carries no values is refused without a message")
 {
    Recorder recorder;
+   CallbackTimes times;
    mrti_received received{};
    received.callback = 61;
-   CHECK_THROWS_AS(dispatch(recorder, received), WireError);
+   CHECK_THROWS_AS(dispatch(recorder, times, received), WireError);
    CHECK(recorder.calls.empty());
 }
 
@@ -219,6 +240,7 @@ namespace
       std::string subject = "subject";
       ParameterHandleValueMap values;
       std::string tag = "tag";
+      std::string time = "time";
    };
 
    AttributeHandleValueMap ofAttributes(ParameterHandleValueMap const& values)
@@ -268,7 +290,8 @@ namespace
       LentValues const ofUpdate(attributes);
       LentValues const ofInteraction(given.values);
       LentValues const& values = update ? ofUpdate : ofInteraction;
-      mrti_message const message = values.with(Octets(given.subject), Octets(given.tag));
+      mrti_message const message =
+         values.with(Octets(given.subject), Octets(given.tag), Octets(given.time));
       CoreBuffer response;
       CoreBuffer failure;
       std::int32_t const outcome =
@@ -289,6 +312,8 @@ namespace
             writeHandleValueMap(writer, field.number, attributes);
          } else if (field.type == "bytes") {
             writer.lentOctets(field.number, Octets(given.tag));
+         } else if (field.type == "LogicalTime") {
+            writeData(writer, field.number, Octets(given.time));
          } else {
             REQUIRE(field.number == 1);
             writeData(writer, 1, Octets(given.subject));
@@ -326,6 +351,7 @@ namespace
       std::vector<Arguments> all(3);
       all[1].subject.clear();
       all[1].tag.clear();
+      all[1].time.clear();
       all[2].values = sample<ParameterHandleValueMap>(1);
       for (std::size_t const size : {std::size_t{1}, std::size_t{4095}, std::size_t{4096}, std::size_t{4097},
                                      std::size_t{1} << 20}) {

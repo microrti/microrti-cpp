@@ -97,7 +97,9 @@ namespace microrti
                                           : "no logical time factory for " + _name);
          }
          try {
-            std::unique_ptr<LogicalTime> time = _factory->decodeLogicalTime(octets.data, octets.size);
+            // An empty time is given to the factory in one way, wherever the RTI's message had it.
+            void const* const data = octets.size == 0 ? nullptr : octets.data;
+            std::unique_ptr<LogicalTime> time = _factory->decodeLogicalTime(data, octets.size);
             if (time) {
                return time;
             }
@@ -181,7 +183,7 @@ namespace microrti
             guarded(failure, [&](int& alternative) {
                Delivery& delivery = *static_cast<Delivery*>(context);
                alternative = received->callback;
-               deliver(delivery, timeName, [&] { dispatch(delivery.federate, *received); });
+               deliver(delivery, timeName, [&] { dispatch(delivery.federate, delivery.times, *received); });
             });
          }
 
