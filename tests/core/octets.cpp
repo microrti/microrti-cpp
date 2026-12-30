@@ -11,6 +11,8 @@
 #include <RTI/time/HLAfloat64Interval.h>
 #include <RTI/time/HLAfloat64Time.h>
 
+#include "core/system.h"
+
 namespace tests
 {
    namespace
@@ -185,12 +187,13 @@ namespace tests
          Keeper atSender;
          Keeper atReceiver;
 
-         Pair(Connect const& connect, CallbackModel model) : _model(model)
+         Pair(Connect const& connect, CallbackModel model, std::wstring const& module = fom("Fleet.xml"))
+            : _model(model)
          {
             std::wstring const federation = uniqueName(L"Octets");
             connect(*_sender, atSender, model);
             connect(*_receiver, atReceiver, model);
-            _sender->createFederationExecution(federation, fom("Fleet.xml"));
+            _sender->createFederationExecution(federation, module);
             _sender->joinFederationExecution(L"sender", L"test", federation);
             _receiver->joinFederationExecution(L"receiver", L"test", federation);
             ObjectClassHandle const vehicle = _sender->getObjectClassHandle(L"Vehicle");
@@ -239,6 +242,28 @@ namespace tests
             });
          }
 
+         // An update and an interaction with `count` values each, of a module that `fleetWith` made.
+         void sendMany(std::size_t count)
+         {
+            ObjectClassHandle const vehicle = _sender->getObjectClassHandle(L"Vehicle");
+            AttributeHandleSet handles;
+            AttributeHandleValueMap ofObject;
+            ParameterHandleValueMap ofInteraction;
+            for (std::size_t i = 0; i < count; ++i) {
+               VariableLengthData const value = data(pattern(i % 50, i));
+               AttributeHandle const attribute = _sender->getAttributeHandle(vehicle, L"A" + std::to_wstring(i));
+               handles.insert(attribute);
+               ofObject[attribute] = value;
+               ofInteraction[_sender->getParameterHandle(_hail, L"P" + std::to_wstring(i))] = value;
+            }
+            _sender->publishObjectClassAttributes(vehicle, handles);
+            _receiver->subscribeObjectClassAttributes(vehicle, handles);
+            _sender->updateAttributeValues(_sender->registerObjectInstance(vehicle), ofObject, data("object"));
+            sent.push_back(Content{"object", textsOf(ofObject)});
+            _sender->sendInteraction(_hail, ofInteraction, data("interaction"));
+            sent.push_back(Content{"interaction", textsOf(ofInteraction)});
+         }
+
          // The receiver sends an interaction back, with the octets of somebody else.
          void sendBack(VariableLengthData const& first, VariableLengthData const& second,
                        VariableLengthData const& tag)
@@ -258,6 +283,16 @@ namespace tests
          }
 
       private:
+         template <class Map>
+         static std::vector<std::string> textsOf(Map const& values)
+         {
+            std::vector<std::string> texts;
+            for (auto const& value : values) {
+               texts.push_back(text(value.second));
+            }
+            return texts;
+         }
+
          // The maps lend the octets as well: a copy of a VariableLengthData would have its own.
          template <class Map, class Handle>
          static Map lending(Handle const& one, VariableLengthData const& first, Handle const& other,
@@ -287,6 +322,27 @@ namespace tests
          ParameterHandle _said;
          ObjectInstanceHandle _car;
       };
+
+      // foms/Fleet.xml with `count` attributes A0, A1... more in Vehicle, and as many parameters P0, P1... in Hail.
+      std::string fleetWith(std::size_t count)
+      {
+         std::string module = contentOf(std::string(MICRORTI_TEST_FOMS) + "/Fleet.xml");
+         auto const insert = [&](char const* element, char const* first, char const* letter, char const* others) {
+            std::string all;
+            for (std::size_t i = 0; i < count; ++i) {
+               all += std::string("<") + element + "><name>" + letter + std::to_string(i) +
+                      "</name><dataType>HLAunicodeString</dataType>" + others + "</" + element + ">\n";
+            }
+            std::size_t const name = module.find(std::string("<name>") + first + "</name>");
+            REQUIRE(name != std::string::npos);
+            module.insert(module.rfind(std::string("<") + element + ">", name), all);
+         };
+         insert("attribute", "Name", "A",
+                "<ownership>DivestAcquire</ownership><sharing>PublishSubscribe</sharing>"
+                "<transportation>HLAreliable</transportation><order>Receive</order>");
+         insert("parameter", "Sender", "P", "");
+         return module;
+      }
 
       Content content(std::size_t size, std::size_t otherSize, std::size_t seed)
       {
@@ -354,5 +410,14 @@ namespace tests
       std::size_t const count = pair.sent.size();
       checkDelivered(pair.received(), pair.sent);
       checkDelivered(pair.receivedBack(count), pair.sent);
+   }
+
+   void exchangeManyValues(Connect const& connect, CallbackModel model)
+   {
+      CAPTURE(model);
+      Directory directory;
+      Pair pair(connect, model, wide(directory.write("Many.xml", fleetWith(1000))));
+      pair.sendMany(1000);
+      checkDelivered(pair.received(), pair.sent);
    }
 }

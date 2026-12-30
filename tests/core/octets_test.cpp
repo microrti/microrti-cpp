@@ -31,3 +31,9 @@ TEST_CASE("values are sent back within the callback that brought them")
    sendOctetsBack(toTheEmbedded, HLA_EVOKED);
    sendOctetsBack(toTheEmbedded, HLA_IMMEDIATE);
 }
+
+TEST_CASE("a thousand attributes and a thousand parameters")
+{
+   exchangeManyValues(toTheEmbedded, HLA_EVOKED);
+   exchangeManyValues(toTheEmbedded, HLA_IMMEDIATE);
+}

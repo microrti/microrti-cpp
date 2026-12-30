@@ -22,4 +22,6 @@ namespace tests
    void throwWithOctets(Connect const& connect, CallbackModel model);
    // The receiver sends what it gets back within the callback, without a copy of its own.
    void sendOctetsBack(Connect const& connect, CallbackModel model);
+   // An update of 1000 attributes, and an interaction with 1000 parameters.
+   void exchangeManyValues(Connect const& connect, CallbackModel model);
 }

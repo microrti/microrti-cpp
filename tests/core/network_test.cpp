@@ -116,6 +116,7 @@ TEST_CASE("values of every size through the server, of the federate until the se
       exchangeOctets(toTheServer, model);
       throwWithOctets(toTheServer, model);
       sendOctetsBack(toTheServer, model);
+      exchangeManyValues(toTheServer, model);
    }
 }
 
