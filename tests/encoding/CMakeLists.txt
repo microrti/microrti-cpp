@@ -8,6 +8,7 @@ microrti_add_part_test(test_encoding PARTS foundation time encoding SOURCES
    logical_times_test.cpp
    opaque_data_test.cpp
    prototypes_test.cpp
+   random_elements_test.cpp
    real_times_test.cpp
    rust_vectors_test.cpp
    simple_elements_test.cpp
