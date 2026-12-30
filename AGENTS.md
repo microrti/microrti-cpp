@@ -45,7 +45,10 @@ without having run it.
   C++ or from the network.
 * **The Rust client keeps the state.** Connect, Disconnect, Join, Resign, Evoke Callback, Evoke Multiple
   Callbacks, Enable and Disable Callbacks have functions of their own in the C interface; do not rebuild
-  their state machine in C++. Every other service is a `CallRequest` given to `mrti_call`.
+  their state machine in C++. Every other service is a `CallRequest` given to `mrti_call`; those a federate
+  uses most go to `mrti_send` without a message, as their callbacks come to `mrti_receive`. Both ways do the
+  same, which `tests/core/paths_test.cpp` compares: a service or a callback that gets the short way goes into
+  its lists.
 * **Every service raises exactly the exceptions its declaration documents.** Another one the RTI answers
   becomes `RTIinternalError` naming it.
 * **Dynamic link compatibility (12.12.1).** A federate built against the standard headers changes its RTI

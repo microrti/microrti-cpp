@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Updates, interactions, their callbacks and the advance of time no longer go through a serialized message between the
+  library and its core. With the RTI inside the process a message sent and received costs a fifth fewer instructions,
+  and two fifths fewer with 100 parameters; over the network the octets are the same as before.
+
 ## [0.1.1] - 2026-12-30
 
 ### Changed
