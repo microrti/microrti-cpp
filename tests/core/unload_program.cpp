@@ -17,6 +17,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/system.h"
@@ -62,6 +63,11 @@ namespace
          require(function(address.c_str(), model.c_str(), federation), "the DLL cannot join");
       }
 
+      void busy(std::atomic<int>& over) const
+      {
+         require(find<decltype(&unloadBusy)>("unloadBusy")(300, &over), "no callback comes");
+      }
+
       void left(std::string const& address, char const* federation) const
       {
          auto const function = find<decltype(&unloadLeft)>("unloadLeft");
@@ -82,6 +88,70 @@ namespace
       HMODULE const _module;
    };
 
+   // The end of the connection of a DLL, which another one asks for while it is unloaded.
+   bool (*ending)() = nullptr;
+   std::atomic<bool> ended{false};
+
+   void end()
+   {
+      ended = ending();
+   }
+
+   // FreeLibrary has a static object of one DLL end the connection of the other, which a thread is ending already.
+   void endTwice(std::string const& path, std::string const& copy, std::string const& address, bool disconnect)
+   {
+      Library one(path);
+      Library const other(copy);
+      other.keep(address, "immediate", "Other");
+      if (disconnect) {
+         require(other.find<decltype(&unloadResign)>("unloadResign")(), "the federate cannot resign");
+      }
+      ending = other.find<decltype(&unloadClose)>(disconnect ? "unloadDisconnect" : "unloadClose");
+      one.find<decltype(&unloadAtEnd)>("unloadAtEnd")(&end);
+      static std::atomic<int> over;
+      other.busy(over);
+      std::atomic<bool> begun{false};
+      bool closed = false;
+      std::thread closing([&] {
+         begun = true;
+         closed = ending();
+      });
+      while (!begun) {
+         std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      // It is waiting for the callback now, most of the time: otherwise nothing is tried.
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      one.unload();
+      int const waited = over;
+      closing.join();
+      require(waited == 1, "the callback in progress was not waited for");
+      require(ended && closed, "the connection cannot be ended");
+      if (address != "own") {
+         other.left(address, "Other");
+      }
+   }
+
+   // The DLL connects in the constructor of a static object, while LoadLibrary has the lock.
+   void connectEarly(std::string const& path, std::string const& steps, std::string const& expected,
+                     std::string const& address, std::string const& model)
+   {
+      SetEnvironmentVariableA(UNLOAD_EARLY, steps.c_str());
+      SetEnvironmentVariableA(UNLOAD_ADDRESS, address.c_str());
+      SetEnvironmentVariableA(UNLOAD_MODEL, model.c_str());
+      Library library(path);
+      std::string const did = library.find<decltype(&unloadEarly)>("unloadEarly")();
+      require(did == expected, ("the constructor did: " + did).c_str());
+      // The same ambassador goes on, or connects now if it could not.
+      library.keep(address, model, "One");
+      require(library.find<decltype(&unloadServed)>("unloadServed")(), "the DLL is not served");
+      library.unload();
+      SetEnvironmentVariableA(UNLOAD_EARLY, nullptr);
+      if (address != "own") {
+         Library again(path);
+         again.left(address, "One");
+      }
+   }
+
    // The process that loads and unloads.
    void federate(std::string const& path, std::string const& copy, std::string const& scenario,
                  std::string const& address, std::string const& model)
@@ -92,6 +162,28 @@ namespace
          Library library(path);
          library.left(address, "Other");
          library.unload();
+      } else if (scenario == "closing" || scenario == "disconnecting") {
+         endTwice(path, copy, address, scenario == "disconnecting");
+      } else if (scenario == "early") {
+         bool const inside = address == "own" || address == "embedded:";
+         connectEarly(path, "connect", inside ? "connect" : "RTIinternalError", address, model);
+      } else if (scenario == "again") {
+         // In the immediate model the first connection has a thread, which cannot end yet.
+         std::string const last = model == "evoked" ? "connect" : "RTIinternalError";
+         connectEarly(path, "connect,close,connect", "connect,close," + last, address, model);
+      } else if (scenario == "runtimes") {
+         // The first has the RTI library with another C runtime library, whose list `exit` does not run here.
+         Library const first(copy);
+         Library const library(path);
+         library.keep(address, model, "Other");
+      } else if (scenario == "own-runtime") {
+         // FreeLibrary runs the list of the C runtime library inside the second, which is not the end of the process.
+         Library const library(path);
+         library.keep(address, model, "Other");
+         HMODULE const second = LoadLibraryA(copy.c_str());
+         require(second != nullptr && FreeLibrary(second) != 0, "the second DLL cannot be loaded and unloaded");
+         require(GetModuleHandleA(copy.c_str()) == nullptr, "the second DLL is still there");
+         require(library.find<decltype(&unloadServed)>("unloadServed")(), "the first DLL is not served any more");
       } else if (scenario == "two") {
          // They share the core. The second is still connected when the process ends.
          Library one(path);
@@ -113,7 +205,7 @@ namespace
                require(library.find<decltype(&unloadClose)>("unloadClose")(), "the connection cannot be closed");
             }
             if (scenario == "callback") {
-               require(library.find<decltype(&unloadBusy)>("unloadBusy")(300, &over), "no callback comes");
+               library.busy(over);
             }
             library.unload();
             require(over == (scenario == "callback" ? 1 : 0), "the callback in progress was not waited for");
@@ -160,7 +252,8 @@ namespace
       if (!runs(command)) {
          return 1;
       }
-      if (scenario == "two" && rti == "network") {
+      bool const joined = scenario == "two" || scenario == "runtimes" || scenario == "own-runtime";
+      if (joined && rti == "network") {
          // The end of the process closed the connection of the DLL that was still loaded.
          command[3] = "left";
          return runs(command) ? 0 : 1;

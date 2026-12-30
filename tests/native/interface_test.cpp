@@ -100,7 +100,7 @@ namespace
          {"*mut i64", "int64_t*"},
          {"*mut f64", "double*"},
          {"*mut c_void", "void*"},
-         {"AtExit", "mrti_at_exit"},
+         {"Option<AtExit>", "mrti_at_exit"},
          {"Option<Deliver>", "mrti_deliver"},
          {"Option<Release>", "mrti_release"}};
       std::string const text = file("/src/ffi.rs");

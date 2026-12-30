@@ -5,9 +5,13 @@
 
 #include "core/unload_library.h"
 
+#define NOMINMAX
+#include <windows.h>
+
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -60,10 +64,72 @@ namespace
       }
    }
 
-   RtiConfiguration at(char const* address)
+   RtiConfiguration at(std::string const& address)
    {
       return RtiConfiguration::createConfiguration().withRtiAddress(wide(address));
    }
+
+   // The ambassador is made the first time.
+   void connect(std::string const& address, std::string const& model)
+   {
+      CallbackModel const callbacks = model == "evoked" ? HLA_EVOKED : HLA_IMMEDIATE;
+      if (address == "own") {
+         if (rti == nullptr) {
+            embedded.reset(new microrti::EmbeddedRti);
+            rti = embedded->createRTIambassador();
+         }
+         rti->connect(federate, callbacks);
+      } else {
+         if (rti == nullptr) {
+            rti = RTIambassadorFactory().createRTIambassador();
+         }
+         rti->connect(federate, callbacks, at(address));
+      }
+   }
+
+   std::string setting(char const* name)
+   {
+      char value[100] = "";
+      return std::string(value, GetEnvironmentVariableA(name, value, sizeof value));
+   }
+
+   // Constructed by LoadLibrary and destroyed by FreeLibrary, before the ambassador.
+   struct Early
+   {
+      std::string did;
+      bool connected = false;
+      void (*atEnd)() = nullptr;
+
+      Early()
+      {
+         std::istringstream steps(setting(UNLOAD_EARLY));
+         std::string step;
+         try {
+            while (std::getline(steps, step, ',')) {
+               if (step.find("connect") != std::string::npos) {
+                  connect(setting(UNLOAD_ADDRESS), setting(UNLOAD_MODEL));
+                  connected = true;
+               } else {
+                  microrti::closeConnection(*rti);
+                  connected = false;
+               }
+               did += (did.empty() ? "" : ",") + step;
+            }
+         } catch (Exception const& error) {
+            did += did.empty() ? "" : ",";
+            for (wchar_t const letter : error.name()) {
+               did += static_cast<char>(letter);
+            }
+         }
+      }
+
+      ~Early()
+      {
+         if (atEnd != nullptr) {
+            atEnd();
+         }
+      }
+   } early;
 
    std::chrono::steady_clock::time_point soon()
    {
@@ -71,17 +137,16 @@ namespace
    }
 }
 
+char const* unloadEarly()
+{
+   return early.did.c_str();
+}
+
 bool unloadKeep(char const* address, char const* model, char const* federation)
 {
    return tried("unloadKeep", [=] {
-      CallbackModel const callbacks = std::string(model) == "evoked" ? HLA_EVOKED : HLA_IMMEDIATE;
-      if (std::string(address) == "own") {
-         embedded.reset(new microrti::EmbeddedRti);
-         rti = embedded->createRTIambassador();
-         rti->connect(federate, callbacks);
-      } else {
-         rti = RTIambassadorFactory().createRTIambassador();
-         rti->connect(federate, callbacks, at(address));
+      if (!early.connected) {
+         connect(address, model);
       }
       rti->createFederationExecution(wide(federation), wide(std::string(MICRORTI_TEST_FOMS) + "/Fleet.xml"));
       rti->joinFederationExecution(L"leaver", L"type", wide(federation));
@@ -95,6 +160,27 @@ bool unloadClose()
       microrti::closeConnection(*rti);
       return true;
    });
+}
+
+bool unloadDisconnect()
+{
+   return tried("unloadDisconnect", [] {
+      rti->disconnect();
+      return true;
+   });
+}
+
+bool unloadResign()
+{
+   return tried("unloadResign", [] {
+      rti->resignFederationExecution(NO_ACTION);
+      return true;
+   });
+}
+
+void unloadAtEnd(void (*action)())
+{
+   early.atEnd = action;
 }
 
 bool unloadServed()

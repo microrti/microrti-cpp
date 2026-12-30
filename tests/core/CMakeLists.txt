@@ -58,10 +58,12 @@ target_compile_definitions(core_exit_program PRIVATE
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
 set(scenarios
    local leaked static namespace thread-local thread-local-thread thread-local-resign thread-local-close
-   thread-local-stranger
+   thread-local-stranger thread-local-connect
    callback-evoked callback-immediate threads)
 if (UNIX)
    list(APPEND scenarios fork)
+else ()
+   list(APPEND scenarios namespace-plug-in)
 endif ()
 if (APPLE AND NOT BUILD_SHARED_LIBS)
    # A limit of static libraries there: see src/core/process_end.cpp.
@@ -129,26 +131,52 @@ if (WIN32)
       target_link_libraries(${library} PRIVATE
          MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer Threads::Threads)
    endforeach ()
+   add_dependencies(core_exit_program core_unload_library)
+   target_compile_definitions(core_exit_program PRIVATE MICRORTI_TEST_PLUG_IN="$<TARGET_FILE:core_unload_library>")
+
+   # What a DLL of a federate has of the static libraries when it is built with another C runtime library: the one of
+   # Debug in a Release build, and the other way round, or one of its own. That part only: the whole libraries would
+   # have to be built again for each.
+   foreach (library core_unload_runtime core_unload_own_runtime)
+      add_library(${library} MODULE "${PROJECT_SOURCE_DIR}/src/core/process_end.cpp")
+      microrti_compile_settings(${library})
+      target_include_directories(${library} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+      target_compile_definitions(${library} PRIVATE STATIC_RTI)
+      target_link_libraries(${library} PRIVATE microrti_core_c)
+   endforeach ()
+   set_target_properties(core_unload_runtime PROPERTIES
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<NOT:$<CONFIG:Debug>>:Debug>DLL")
+   set_target_properties(core_unload_own_runtime PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
+
    add_executable(core_unload_program unload_program.cpp system.cpp)
    microrti_compile_settings(core_unload_program)
    target_include_directories(core_unload_program PRIVATE "${PROJECT_SOURCE_DIR}/tests")
    target_link_libraries(core_unload_program PRIVATE Threads::Threads ws2_32)
    target_compile_definitions(core_unload_program PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-   set(cases unused:own:immediate)
+   set(cases unused:own:immediate runtimes:network:immediate own-runtime:network:immediate)
    foreach (rti embedded network own)
-      list(APPEND cases callback:${rti}:immediate)
+      list(APPEND cases callback:${rti}:immediate closing:${rti}:immediate disconnecting:${rti}:immediate)
       foreach (model immediate evoked)
-         list(APPEND cases connected:${rti}:${model} closed:${rti}:${model})
+         list(APPEND cases connected:${rti}:${model} closed:${rti}:${model} early:${rti}:${model})
          if (NOT rti STREQUAL "own")
             list(APPEND cases two:${rti}:${model})
+         endif ()
+         if (NOT rti STREQUAL "network")
+            list(APPEND cases again:${rti}:${model})
          endif ()
       endforeach ()
    endforeach ()
    foreach (case IN LISTS cases)
       string(REPLACE ":" ";" case "${case}")
       string(REPLACE ";" "_" name "test_core_unload_${case}")
+      set(other core_unload_library_copy)
+      if (case MATCHES "^runtimes")
+         set(other core_unload_runtime)
+      elseif (case MATCHES "^own-runtime")
+         set(other core_unload_own_runtime)
+      endif ()
       add_test(NAME ${name} COMMAND core_unload_program
-         $<TARGET_FILE:core_unload_library> $<TARGET_FILE:core_unload_library_copy> ${case})
+         $<TARGET_FILE:core_unload_library> $<TARGET_FILE:${other}> ${case})
       set_tests_properties(${name} PROPERTIES
          TIMEOUT 240
          SKIP_RETURN_CODE 77

@@ -21,9 +21,9 @@
 #![allow(clippy::missing_safety_doc)]
 
 use std::any::Any;
-#[cfg(windows)]
-use std::ffi::c_char;
 use std::ffi::c_void;
+#[cfg(windows)]
+use std::ffi::{c_char, c_int};
 use std::mem::ManuallyDrop;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(windows)]
@@ -495,9 +495,13 @@ pub extern "C" fn mrti_end_connections(limit: f64) {
     quietly(|| end_connections(seconds(limit)));
 }
 
-/// The argument of the first [`mrti_stay`].
+/// The limit of the first [`mrti_stay`].
 #[cfg(windows)]
 static EXIT_LIMIT: OnceLock<f64> = OnceLock::new();
+
+/// The `_crt_atexit` of the C runtime libraries that will call [`end_connections_at_exit`].
+#[cfg(windows)]
+static RUNTIMES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 #[cfg(windows)]
 extern "C" fn end_connections_at_exit() {
@@ -508,14 +512,26 @@ extern "C" fn end_connections_at_exit() {
 
 /// `mrti_at_exit`
 #[cfg(windows)]
-pub type AtExit = Option<extern "C" fn()>;
+pub type AtExit = unsafe extern "C" fn(function: extern "C" fn()) -> c_int;
 
 /// `mrti_stay`
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-pub extern "C" fn mrti_stay(limit: f64) -> AtExit {
+pub unsafe extern "C" fn mrti_stay(limit: f64, at_exit: Option<AtExit>) -> i32 {
     stay_loaded();
-    EXIT_LIMIT.set(limit).is_ok().then_some(end_connections_at_exit as extern "C" fn())
+    let _ = EXIT_LIMIT.set(limit);
+    let Some(at_exit) = at_exit else { return 0 };
+    let mut runtimes = RUNTIMES.lock().unwrap_or_else(PoisonError::into_inner);
+    let runtime = at_exit as usize;
+    if runtimes.contains(&runtime) {
+        return 0;
+    }
+    // SAFETY: promised by the caller.
+    let status = unsafe { at_exit(end_connections_at_exit) };
+    if status == 0 {
+        runtimes.push(runtime);
+    }
+    status
 }
 
 // ---- RTI ambassadors ----

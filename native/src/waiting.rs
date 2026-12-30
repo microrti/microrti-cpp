@@ -62,6 +62,11 @@ impl Connection {
             let_go: OnceLock::new(),
         }
     }
+
+    /// True once its callbacks are stopped for good: it is ending.
+    pub fn is_muted(&self) -> bool {
+        self.muted.load(Ordering::SeqCst)
+    }
 }
 
 /// What a callback in progress does for others before it returns to the client.
@@ -243,6 +248,18 @@ impl Turn {
             }
             wait = Some(Wait::begin(Awaited::Turn(Arc::clone(self)))?);
         }
+        TURNS.set(TURNS.get() + 1);
+        Some(Taken(Arc::clone(self)))
+    }
+
+    /// The turn, for a thread that cannot wait for it; `None` when another one has it.
+    pub fn take_if_free(self: &Arc<Self>) -> Option<Taken> {
+        let mut holder = lock(&self.holder);
+        if *holder != 0 {
+            return None;
+        }
+        *holder = this_thread();
+        drop(holder);
         TURNS.set(TURNS.get() + 1);
         Some(Taken(Arc::clone(self)))
     }

@@ -29,6 +29,11 @@
 
 #include "core/system.h"
 
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 // Two separate questions: with a sanitizer, a header of GCC defines a __has_feature that always says no.
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -263,16 +268,24 @@ namespace
          std::exit(STATUS);
       }
       if (scenario == "thread-local-thread" || scenario == "thread-local-resign" ||
-          scenario == "thread-local-close" || scenario == "thread-local-stranger") {
+          scenario == "thread-local-close" || scenario == "thread-local-stranger" ||
+          scenario == "thread-local-connect") {
          watchSteps();
          std::unique_ptr<RTIambassador> given;
          if (scenario == "thread-local-stranger") {
             given = factory.createRTIambassador();
             enter(*given, receiver(), HLA_IMMEDIATE, address);
+         } else if (scenario == "thread-local-connect") {
+            given = factory.createRTIambassador();
          }
          std::thread([&] {
+            // In these two, the first thing this thread asks of the library comes when it ends.
+            if (scenario == "thread-local-connect") {
+               closingOfThread.address = address;
+               closingOfThread.rti = std::move(given);
+               return;
+            }
             if (given != nullptr) {
-               // The first thing this thread asks of the library is to destroy the ambassador, when it ends.
                ofThread = std::move(given);
                step = "the destructor of the ambassador, on a thread the library does not know";
                return;
@@ -339,6 +352,17 @@ namespace
          enter(*late.rti, receiver(), HLA_EVOKED, address);
          return STATUS;
       }
+#ifdef _WIN32
+      if (scenario == "namespace-plug-in") {
+         // With static libraries, this DLL has a copy of them of its own, initialized after those static objects.
+         if (LoadLibraryA(MICRORTI_TEST_PLUG_IN) == nullptr) {
+            fail("the DLL cannot be loaded");
+         }
+         late.rti = factory.createRTIambassador();
+         enter(*late.rti, receiver(), HLA_EVOKED, address);
+         return STATUS;
+      }
+#endif
       if (scenario == "local") {
          enter(*rti, receiver(), HLA_EVOKED, address);
          std::exit(STATUS);

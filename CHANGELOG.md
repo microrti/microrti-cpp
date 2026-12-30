@@ -16,9 +16,18 @@ All notable changes to this project are documented in this file. The format is b
 - On Windows, `FreeLibrary` never returned when the DLL kept an RTI ambassador connected in the immediate model, or a
   `microrti::EmbeddedRti`, in a static object. It returns, the RTI is told at once that the federate leaves, and a
   callback in progress is waited for. The README tells under "Limits" what is still not covered.
+- On Windows, to unload a DLL that holds the static libraries and a C runtime library of its own (`/MT`) ended the
+  connections of all the other DLLs and of the program, and no RTI ambassador could connect any more.
+- On Windows, a program that holds the static libraries and loads a DLL that holds them too could not resign in the
+  destructor of a static object any more: the connections of the process ended before that.
 - On Windows, a thread with a connected RTI ambassador in a `thread_local` object could wait for ever at its end: when
   the thread had never called the library before, and, for an object in a DLL of the program, when the core was built
   with a Rust older than 1.98. The archives are built with a newer one.
+- On Windows, `LoadLibrary` never returned when the constructor of a static object of the DLL connected to an RTI of
+  the network: Connect fails with `RTIinternalError` there. So it does when such a constructor ends a connection in
+  the immediate model and connects again, which waited for ever as well.
+- On Windows, `microrti::closeConnection` or Disconnect in the destructor of a static object of a DLL waited for ever
+  when another thread was ending the connection of the same ambassador.
 
 ## [0.1.0] - 2026-12-29
 

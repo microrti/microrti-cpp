@@ -19,7 +19,9 @@
 //   which is too late to tell the RTI anything. _crt_atexit registers in the list of the process, which the C
 //   runtime shared with the program (/MD) holds. In a static library, init_seg(lib) puts this before the
 //   objects of the program. The function is one of the core, a DLL of its own that stays loaded: this library may
-//   be part of a DLL that FreeLibrary unloads long before the process ends.
+//   be part of a DLL that FreeLibrary unloads long before the process ends. Several DLLs may each have a copy of
+//   this library: the first one registers for all that share its C runtime. Registered again by a DLL loaded later,
+//   the function would run before the static objects of the program are destroyed.
 
 #include "core/process_end.h"
 
@@ -29,7 +31,6 @@
 
 #ifdef _WIN32
 #include <corecrt_startup.h>
-#ifndef STATIC_RTI
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -37,7 +38,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#endif
 #endif
 
 #ifdef _MSC_VER
@@ -51,26 +51,41 @@ namespace
    constexpr double LIMIT = 2.0;
 
 #if defined(_WIN32)
+   // The program or the DLL that holds this code.
+   HMODULE moduleOfThis(DWORD flag)
+   {
+      static char const here = 0;
+      HMODULE module = nullptr;
+      static_cast<void>(GetModuleHandleExW(flag | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                           reinterpret_cast<LPCWSTR>(&here), &module));
+      return module;
+   }
+
    // Keeps the DLL of the RTI library loaded until the end of the process, as `-z nodelete` does elsewhere. A
    // static library is part of the program or of a DLL of the federate, which goes when the federate wants. Nothing
    // here depends on it: what the core calls in the library is given back with each RTI ambassador.
    void stayLoaded()
    {
 #ifndef STATIC_RTI
-      static char const here = 0;
-      HMODULE library = nullptr;
-      static_cast<void>(GetModuleHandleExW(
-         GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-         reinterpret_cast<LPCWSTR>(&here), &library));
+      static_cast<void>(moduleOfThis(GET_MODULE_HANDLE_EX_FLAG_PIN));
+#endif
+   }
+
+   // Whether `exit` runs the list of the C runtime library this is linked to. A DLL with a runtime of its own (/MT)
+   // has a list of its own too, which FreeLibrary runs: it would end the connections of all the others.
+   bool runtimeIsShared()
+   {
+#ifdef _DLL
+      return true;
+#else
+      return moduleOfThis(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT) == GetModuleHandleW(nullptr);
 #endif
    }
 
    bool registerInProcess()
    {
       stayLoaded();
-      mrti_at_exit const closeConnections = mrti_stay(LIMIT);
-      // Registered before by another copy of this library in the process.
-      return closeConnections == nullptr || _crt_atexit(closeConnections) == 0;
+      return mrti_stay(LIMIT, runtimeIsShared() ? &_crt_atexit : nullptr) == 0;
    }
 #elif defined(__APPLE__)
    void closeConnections()

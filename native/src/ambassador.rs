@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
 use crate::ending::{delivering, process_is_ending, thread_data_is_gone, threads_stand_still};
+use crate::ffi::loader_calls;
 use crate::link::NetworkLink;
 use crate::registry::Registry;
 use crate::waiting::{Awaited, Callbacks, Connection, Taken, Turn, Wait};
@@ -93,18 +94,24 @@ impl LinkFactory for Connector {
             Source::Embedded(embedded) => embedded.open_selected(configuration)?,
             Source::Mock(script) => (script.link() as Arc<dyn RtiLink>, false),
             Source::Global => {
-                let scheme = scheme(configuration.rti_address());
-                if scheme.as_deref() == Some(SHARED_SCHEME) {
-                    reach_shared();
-                }
+                network = leads_to_network(configuration);
                 let (link, chosen) = global_connectors().open_selected(configuration)?;
-                network = !scheme.as_deref().is_some_and(is_embedded);
                 (if network { NetworkLink::new(link)? } else { link }, chosen)
             }
         };
         self.opened.set(&link, network);
         Ok((link, chosen))
     }
+}
+
+/// True when no RTI inside the process has the scheme of the RTI address. The one every federate can reach is
+/// created when it is asked for.
+fn leads_to_network(configuration: &RtiConfiguration) -> bool {
+    let scheme = scheme(configuration.rti_address());
+    if scheme.as_deref() == Some(SHARED_SCHEME) {
+        reach_shared();
+    }
+    !scheme.as_deref().is_some_and(is_embedded)
 }
 
 /// The scheme of an RTI address in lower case: the text before the first colon, when it has the form of a
@@ -150,6 +157,10 @@ impl<F: Fn(&CallbackRequest, Option<&str>) -> Option<String>> Receiver<F> {
     }
 }
 
+/// Why Connect is refused on a thread that must not wait for another one to begin or end.
+const STANDSTILL: &str =
+    "no thread can begin or end while Windows loads or unloads a DLL, or ends the calling thread";
+
 fn released() -> RtiError {
     RtiError::internal("the RTI ambassador was released during Connect")
 }
@@ -161,6 +172,8 @@ fn released() -> RtiError {
 pub struct Ambassador {
     rti: RtiAmbassador,
     mock: Option<Script>,
+    /// The RTI address chooses the RTI.
+    by_address: bool,
     opened: Arc<Opened>,
     /// The connections made so far and the one of a Connect in progress, without those that are over.
     connections: Mutex<Vec<Arc<Connection>>>,
@@ -170,6 +183,9 @@ pub struct Ambassador {
     /// Taken for Connect, Disconnect and Close: the client may otherwise leave a new connection without its
     /// receiver.
     turn: Arc<Turn>,
+    /// The client may have a thread for the callbacks of the last connection, whose end its next Connect waits
+    /// for. Changed by who has the turn, or once `ended` is set.
+    has_thread: AtomicBool,
     /// Set by [`Ambassador::end`].
     ended: AtomicBool,
 }
@@ -181,15 +197,18 @@ impl Ambassador {
             Source::Mock(script) => Some(script.clone()),
             _ => None,
         };
+        let by_address = matches!(source, Source::Global);
         let opened = Arc::<Opened>::default();
         Ambassador {
             rti: RtiAmbassador::with_connector(Connector { source, opened: Arc::clone(&opened) }),
             mock,
+            by_address,
             opened,
             connections: Mutex::default(),
             begun: AtomicU64::new(0),
             callbacks: Arc::default(),
             turn: Arc::default(),
+            has_thread: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         }
     }
@@ -239,13 +258,23 @@ impl Ambassador {
                 RtiError::internal("the callback in progress of the last connection waits for this one")
             })
         };
-        // The constructor of a static object of a DLL may connect: nobody waits for the new threads then.
         if cfg!(windows) && thread_data_is_gone() {
             return Err(RtiError::internal("the calling thread is ending: no thread can begin meanwhile"));
         }
-        let _turn = self.turn.take().ok_or_else(circle)?;
+        // In a static object of a DLL that is loaded or unloaded, or at the end of a thread.
+        let still = loader_calls();
+        let _turn = if still {
+            self.turn.take_if_free().ok_or_else(|| {
+                RtiError::internal(format!("another thread connects or ends the connection: {STANDSTILL}"))
+            })?
+        } else {
+            self.turn.take().ok_or_else(circle)?
+        };
         // A connected ambassador refuses at once (4.2.5): there is nothing to wait for.
         connected().map_or(Ok(()), Err)?;
+        if still {
+            self.can_connect_now(configuration)?;
+        }
         let number = self.begun.fetch_add(1, Ordering::SeqCst) + 1;
         let connection = Arc::new(Connection::new(number));
         let _ = connection.let_go.set(Box::new(let_go));
@@ -268,13 +297,34 @@ impl Ambassador {
             }
         };
         let result = self.rti.connect_raw(federate, model, configuration, credentials)?;
+        self.has_thread.store(model == CallbackModel::Immediate, Ordering::SeqCst);
         connection.made.store(true, Ordering::SeqCst);
-        // Either `end` waits for the connection, or its flag is seen here.
-        if self.ended.load(Ordering::SeqCst) {
+        // Either `end` waits for the connection, or its flag is seen here. In the same way, who ends the connection
+        // without the turn either finds its link, or is seen here.
+        let ended = self.ended.load(Ordering::SeqCst);
+        if ended || connection.is_muted() {
             while !self.finish() && !self.leave() {}
-            return Err(released());
+            return Err(if ended {
+                released()
+            } else {
+                RtiError::internal("another thread ended the connection during Connect")
+            });
         }
         Ok(result)
+    }
+
+    /// Whether a Connect that no other thread can begin or end for waits for none. An RTI inside the process has
+    /// the threads it needs, or needs them only later.
+    fn can_connect_now(&self, configuration: Option<&RtiConfiguration>) -> RtiResult<()> {
+        if self.by_address && leads_to_network(configuration.unwrap_or(&RtiConfiguration::default())) {
+            return Err(RtiError::internal(format!("cannot connect to an RTI of the network: {STANDSTILL}")));
+        }
+        if self.has_thread.load(Ordering::SeqCst) {
+            return Err(RtiError::internal(format!(
+                "the last connection still has its thread: {STANDSTILL}"
+            )));
+        }
+        Ok(())
     }
 
     /// Adds the connection of a Connect in progress, which [`Ambassador::end`] either finds or prevents.
@@ -317,6 +367,11 @@ impl Ambassador {
             // For the client to refuse (12.8).
             return self.rti.disconnect();
         }
+        if threads_stand_still() {
+            self.ask_to_disconnect()?;
+            self.close_now();
+            return Ok(());
+        }
         let turn = self.turn.take();
         self.ask_to_disconnect()?;
         self.close_in(turn);
@@ -330,16 +385,21 @@ impl Ambassador {
         if self.within_callback() {
             return self.rti.close();
         }
+        if threads_stand_still() {
+            return self.close_now();
+        }
         self.close_in(self.turn.take());
     }
 
+    /// [`Ambassador::close`] for a thread that must not wait for another one to begin or end. The client would wait
+    /// for the end of its own: it does so at its next Connect or when it is released, on another thread. Without
+    /// the turn: who has it may be waiting for such a thread. A Connect in progress there will fail.
+    fn close_now(&self) {
+        self.silence();
+        self.cut();
+    }
+
     fn close_in(&self, mut turn: Option<Taken>) {
-        if threads_stand_still() {
-            // The client would wait for the end of its thread. It does so at its next Connect or when it is
-            // released, on another thread.
-            self.silence();
-            return self.cut();
-        }
         loop {
             if turn.is_some() && self.finish() {
                 return;
@@ -364,6 +424,7 @@ impl Ambassador {
             wait => wait,
         };
         self.rti.close();
+        self.has_thread.store(false, Ordering::SeqCst);
         // The client lets go of the receiver, but the thread that was delivering the last callback may be
         // the one that drops it, a moment after the client tells that the connection has ended.
         for connection in connections.iter().filter(|connection| connection.made.load(Ordering::SeqCst)) {
@@ -644,6 +705,35 @@ mod tests {
         // What is left is for another thread.
         thread::scope(|scope| scope.spawn(|| ambassador.end()).join().unwrap());
         assert_eq!(happened.try_iter().count(), 0);
+    }
+
+    #[test]
+    fn a_connection_ended_without_the_turn_during_connect_is_not_made() {
+        let ambassador = scripted();
+        let (asked, asks) = mpsc::channel();
+        let (answer, answers) = mpsc::channel::<()>();
+        let answers = Mutex::new(answers);
+        ambassador.mock().unwrap().set_responder(move |_| {
+            let _ = asked.send(());
+            let _ = answers.lock().unwrap().recv();
+            None
+        });
+        thread::scope(|scope| {
+            let connect = || ambassador.connect(CallbackModel::Immediate, |_, _| None, NOTHING, None, None);
+            let connecting = scope.spawn(connect);
+            asks.recv().unwrap();
+            // Connect has the turn, and will not give it back before the RTI answers.
+            ambassador.close_now();
+            drop(answer);
+            let refusal = connecting.join().unwrap().unwrap_err();
+            assert_eq!(refusal.kind, ExceptionKind::RTIinternalError);
+            assert_eq!(ambassador.state(), 0);
+            assert!(ambassador.connections().is_empty());
+            // It can connect again.
+            ambassador.renew_mock().unwrap();
+            connect().unwrap();
+            assert_eq!(ambassador.state(), 1);
+        });
     }
 
     #[test]

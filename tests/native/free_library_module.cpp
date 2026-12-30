@@ -14,10 +14,19 @@ namespace
 {
    Events* told = nullptr;
 
+   int registrations = 0;
+
+   int atExit(void (*function)(void))
+   {
+      ++registrations;
+      return _crt_atexit(function);
+   }
+
+   // Once for each C runtime library, however many copies of the RTI library ask.
    bool registered()
    {
-      mrti_at_exit const function = mrti_stay(2.0);
-      return function != nullptr && _crt_atexit(function) == 0;
+      return mrti_stay(2.0, &atExit) == 0 && mrti_stay(2.0, &atExit) == 0 && registrations == 1 &&
+             mrti_stay(2.0, &_crt_atexit) == 0;
    }
 
    // As the RTI library: when the DLL is initialized.
@@ -52,7 +61,7 @@ namespace
 }
 
 // Connects an ambassador to the RTI inside the process, with a callback in progress. Returns false when it cannot,
-// and when mrti_stay had been called before.
+// and when mrti_stay did not register as it should.
 extern "C" __declspec(dllexport) bool keep(Events* events)
 {
    told = events;

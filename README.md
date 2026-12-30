@@ -171,7 +171,9 @@ In short; every choice, with its clause, its reason and its test, is in
   most; the RTI resigns the federate with its Automatic Resign Directive. A thread that is calling a service then is
   kept for up to four seconds, and so is an object destroyed later that waits for this thread. A signal, `abort`,
   `_Exit` or `quick_exit` tells the RTI nothing: it may keep the federate joined until the session times out, as for a
-  connection that may come back (12.13).
+  connection that may come back (12.13). On Windows the same goes for a DLL of the federate that has another
+  C runtime library than the program, its own (`/MT`) or the Debug one in a Release program: it must end its
+  connections itself, before the end of `main`.
 * With static libraries on macOS, an object at namespace scope whose constructor made no RTI ambassador is destroyed
   after that: too late for a Resign of its own.
 * A child process made by `fork` has none of the threads of the library. It must not use the library, except to
@@ -183,10 +185,10 @@ In short; every choice, with its clause, its reason and its test, is in
   destroyed before that.
 * While Windows destroys the `thread_local` objects of a thread, no other thread of the process begins or ends. The
   destructor of an RTI ambassador, `microrti::closeConnection` and Disconnect wait there for the callback in progress
-  as they do elsewhere, and the rest of the end of the connection comes after the end of the thread; Connect fails
-  with `RTIinternalError`, and may wait for ever on a thread that never called the library before. A callback in
-  progress that ends a connection itself, or joins a thread, would wait for the destructor that waits for it: end the
-  connection before the end of the thread then.
+  as they do elsewhere, and the rest of the end of the connection comes after the end of the thread. Connect fails
+  with `RTIinternalError`, except that a thread that never called the library before may connect to an RTI inside the
+  process. A callback in progress that ends a connection itself, or joins a thread, would wait for the destructor
+  that waits for it: end the connection before the end of the thread then.
 * Callbacks in progress on several threads that end the connection of each other's ambassador, or disable each
   other's callbacks, do not wait for each other in a circle: the last to call returns while the callback of the
   other ambassador is still in progress. The federate ambassador of that one must live until its callback returns.
@@ -207,10 +209,15 @@ In short; every choice, with its clause, its reason and its test, is in
   replace the one of a process that is running, and the files of these DLLs cannot be replaced meanwhile.
 * On Windows a DLL of the federate may be unloaded with its RTI ambassadors still connected, in static objects: their
   destructors tell the RTI at once that the federate leaves, wait for the callback in progress, and leave the end of
-  the threads to the core. Two things are not covered. An ambassador that the DLL never destroys goes on, and its
-  callbacks then run code that is gone. A callback in progress that itself needs the loader of Windows, to load a DLL
-  or to wait for the end of a thread, waits for `FreeLibrary`, which waits for it, for ever. To destroy the
-  ambassadors before `FreeLibrary` avoids both.
+  the threads to the core. To destroy the ambassadors before `FreeLibrary` avoids what is not covered:
+  * An ambassador that the DLL never destroys goes on, and its callbacks then run code that is gone.
+  * A callback in progress that itself needs the loader of Windows waits for `FreeLibrary`, which waits for it, for
+    ever. It needs the loader to load a DLL, and to wait for the end of a thread: among others when it ends another
+    connection made in the immediate model, by `microrti::closeConnection`, Disconnect or the destructor.
+* On Windows no thread begins or ends either while the constructors and the destructors of the static objects of a DLL
+  run, whether `LoadLibrary` loads it or the program is linked to it. Connect to an RTI of the network fails there with
+  `RTIinternalError`. An RTI inside the process can be reached, but not a second time by an ambassador whose
+  connection in the immediate model has just ended there: Connect fails in the same way.
 * To know that a DLL is being unloaded or that a thread is ending, the library asks Windows with a function that the
   documentation of Windows does not mention. It was tried on Windows 11. On a Windows without it, `FreeLibrary` may
   wait for ever for a connected ambassador or for a `microrti::EmbeddedRti`, and so may the end of a thread that has

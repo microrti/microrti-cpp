@@ -174,12 +174,18 @@ int32_t mrti_hla_version(mrti_buffer* version, mrti_buffer* failure);
 /* The last step of the process: see "The end of the process" above. `limit` in seconds. */
 void mrti_end_connections(double limit);
 #ifdef _WIN32
-typedef void (*mrti_at_exit)(void);
-/* Keeps the core loaded until the end of the process. Returns a function that calls mrti_end_connections(limit),
- * for the caller to register with _crt_atexit: it is in the core, and stays when the caller is unloaded. Null
- * after the first call in the process: once registered is enough. To be called when the caller is initialized: the
- * function runs after the destructors registered later. */
-mrti_at_exit mrti_stay(double limit);
+/* The type of _crt_atexit. */
+typedef int (*mrti_at_exit)(void (*function)(void));
+/* Keeps the core loaded until the end of the process, and registers with `at_exit`, the _crt_atexit of the
+ * caller, a function that calls mrti_end_connections(limit), with the limit of the first call. That function is in
+ * the core, and stays when the caller is unloaded. Returns what `at_exit` returns: zero when it is registered.
+ *
+ * To be called when the caller is initialized: the function runs after the destructors registered later. Each C
+ * runtime library of the process (/MD, /MDd) has a list of its own, and the end of the process runs the one of the
+ * program: every copy of the caller calls this. For a runtime whose list has the function already nothing is
+ * registered, as a second one would run before the destructors registered between the two. A DLL with a runtime
+ * of its own (/MT) gives a null `at_exit`, for nothing to be registered: FreeLibrary runs its list. */
+int32_t mrti_stay(double limit, mrti_at_exit at_exit);
 #endif
 
 /* ---- RTI ambassadors ---- */
