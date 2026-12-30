@@ -540,11 +540,12 @@ TEST_CASE("a request may come in pieces, cut anywhere")
    Buffer failure;
    Buffer response;
    std::string const request = field(135, field(1, "HLAinteractionRoot.Ping"));
+   std::string const empty;
    for (size_t cut = 0; cut <= request.size(); ++cut) {
       CAPTURE(cut);
       std::string const front = request.substr(0, cut);
       std::string const back = request.substr(cut);
-      mrti_bytes const pieces[] = {lend(front), lend(std::string()), lend(back)};
+      mrti_bytes const pieces[] = {lend(front), lend(empty), lend(back)};
       CHECK(mrti_call(rti.id, pieces, 3, response, failure) == MRTI_OK);
       CHECK(rti.requests() == std::vector<std::string>{request});
    }

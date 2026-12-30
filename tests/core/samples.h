@@ -132,9 +132,13 @@ namespace tests
    std::string say(FederateRestoreStatusVector const& statuses);
    // The regions conveyed with a callback: their ranges, not their handles.
    std::string say(RegionHandleSet const* conveyed);
+   // A callback without a retraction handle gives a null pointer, never one to an invalid handle.
    inline std::string say(MessageRetractionHandle const* retraction)
    {
-      return retraction == nullptr ? "absent" : say(*retraction);
+      if (retraction == nullptr) {
+         return "absent";
+      }
+      return retraction->isValid() ? say(*retraction) : "a pointer to an invalid handle";
    }
 
    // ---- Samples ----
