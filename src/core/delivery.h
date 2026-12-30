@@ -45,6 +45,9 @@ namespace microrti
       // Invokes the method of the federate ambassador for one alternative of CallbackRequest (generated).
       void dispatch(rti1516_2025::FederateAmbassador& receiver, CallbackTimes& times, int alternative, Reader r);
 
+      // The same for a callback with values, which comes without a message (generated).
+      void dispatch(rti1516_2025::FederateAmbassador& receiver, mrti_received const& received);
+
       // The method of the federate ambassador for one alternative (generated); empty for a number that is none.
       wchar_t const* nameOfCallback(int alternative);
 
@@ -52,11 +55,8 @@ namespace microrti
       // empty without one.
       std::wstring timeNameOfCallback(std::int64_t ambassador);
 
-      // What Connect gives the core: the context of microrti_deliver_callback, which the core releases with
-      // microrti_release_delivery.
-      void* newDelivery(std::int64_t ambassador, rti1516_2025::FederateAmbassador& federate);
-      extern "C" void microrti_deliver_callback(void* context, mrti_bytes const* request, std::size_t pieces,
-                                                mrti_bytes timeName, mrti_buffer* failure);
-      extern "C" void microrti_release_delivery(void* context);
+      // What Connect gives the core for the callbacks of a connection: the functions, and a context the core
+      // releases.
+      mrti_receiver newReceiver(std::int64_t ambassador, rti1516_2025::FederateAmbassador& federate);
    }
 }

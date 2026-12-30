@@ -399,6 +399,15 @@ namespace core
       return mrti_call(id, &request, 1, response, failure);
    }
 
+   // mrti_connect with a receiver that gets every callback as a message.
+   inline int32_t connectWith(int64_t id, int32_t model, mrti_deliver deliver, mrti_release release, void* context,
+                              mrti_bytes configuration, mrti_bytes credentials, mrti_buffer* result,
+                              mrti_buffer* failure)
+   {
+      mrti_receiver const receiver{deliver, nullptr, release, context};
+      return mrti_connect(id, model, &receiver, configuration, credentials, result, failure);
+   }
+
    // ---- Ambassadors ----
 
    // An RTI ambassador by its number. It keeps the last answer: each thread uses an object of its own.
@@ -415,9 +424,9 @@ namespace core
          std::string const configuration = field(2, address);
          return outcome([&](mrti_buffer* failure) {
             Buffer result;
-            int32_t const status = mrti_connect(id, model, Receiver::deliver, Receiver::release, &receiver,
-                                                address.empty() ? nothing : lend(configuration), nothing, result,
-                                                failure);
+            int32_t const status = connectWith(id, model, Receiver::deliver, Receiver::release, &receiver,
+                                               address.empty() ? nothing : lend(configuration), nothing, result,
+                                               failure);
             answer = result.text();
             return status;
          });

@@ -48,10 +48,11 @@ use crate::ending::{delivering, hold_back, thread_data_is_gone, threads_stand_st
 use crate::link::end_connections;
 use crate::pieces::{LENT_FROM, Pieces};
 use crate::registry::in_child;
+use crate::values::{self, Received, Sent};
 use crate::waiting::Wait;
 
 /// `MRTI_ABI_VERSION` of the header this file implements.
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 const OK: i32 = 0;
 const FAILED: i32 = 1;
@@ -612,9 +613,54 @@ pub type Deliver = unsafe extern "C" fn(
 /// `mrti_release`
 pub type Release = unsafe extern "C" fn(context: *mut c_void);
 
+/// `mrti_pair`: a handle and its value.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Pair {
+    handle: Input,
+    value: Input,
+}
+
+/// `mrti_message`: what a service or a callback with values carries.
+#[repr(C)]
+pub struct Carried {
+    subject: Input,
+    values: *const Pair,
+    count: usize,
+    tag: Input,
+}
+
+/// `mrti_received`: a callback with values.
+#[repr(C)]
+pub struct Callback {
+    callback: i32,
+    message: Carried,
+    transportation: Input,
+    producer: Input,
+}
+
+/// `mrti_receive`
+pub type Receive = unsafe extern "C" fn(
+    context: *mut c_void,
+    received: *const Callback,
+    time_name: Input,
+    failure: *mut Buffer,
+);
+
+/// `mrti_receiver`: where the callbacks of a connection go.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Receiver {
+    deliver: Option<Deliver>,
+    receive: Option<Receive>,
+    release: Option<Release>,
+    context: *mut c_void,
+}
+
 /// Where the callbacks of a connection go. Dropping it releases the context, if that was not done before.
 struct Sink {
     deliver: Option<Deliver>,
+    receive: Option<Receive>,
     release: Mutex<Option<Release>>,
     context: *mut c_void,
 }
@@ -625,21 +671,75 @@ unsafe impl Send for Sink {}
 unsafe impl Sync for Sink {}
 
 impl Sink {
+    fn new(receiver: &Receiver) -> Sink {
+        Sink {
+            deliver: receiver.deliver,
+            receive: receiver.receive,
+            release: Mutex::new(receiver.release),
+            context: receiver.context,
+        }
+    }
+
     fn deliver(&self, request: &proto::CallbackRequest, time: Option<&str>) -> Option<String> {
+        let time = Input::lend(time.map(str::as_bytes));
+        if let Some(receive) = self.receive
+            && let Some(received) = Received::of(request)
+        {
+            return self.receive(receive, &received, time);
+        }
         let deliver = self.deliver?;
         let request = match Written::message(request) {
             Ok(request) => request,
             Err(error) => return Some(error.message),
         };
+        self.call(|context, failure| {
+            // SAFETY: the context is not released before the last callback has returned (see `let_go`); the
+            // octets and the buffer outlive the call.
+            request.lend(|pieces| unsafe { deliver(context, pieces.as_ptr(), pieces.len(), time, failure) });
+        })
+    }
+
+    /// Delivers a callback with values, which stay where they are.
+    fn receive(&self, receive: Receive, received: &Received, time: Input) -> Option<String> {
+        const FEW: usize = 8;
+        let none = Pair { handle: Input::lend(None), value: Input::lend(None) };
+        let (mut few, mut many) = ([none; FEW], Vec::new());
+        let count = received.values.len();
+        let pairs = if count <= FEW {
+            &mut few[..count]
+        } else {
+            many.resize(count, none);
+            &mut many[..]
+        };
+        let mut places = pairs.iter_mut();
+        received.values.for_each(|handle, value| {
+            if let Some(place) = places.next() {
+                *place = Pair { handle: Input::lend(handle), value: Input::lend(Some(value)) };
+            }
+        });
+        let callback = Callback {
+            callback: received.callback,
+            message: Carried {
+                subject: Input::lend(received.subject),
+                values: pairs.as_ptr(),
+                count,
+                tag: Input::lend(Some(received.tag)),
+            },
+            transportation: Input::lend(received.transportation),
+            producer: Input::lend(received.producer),
+        };
+        self.call(|context, failure| {
+            // SAFETY: as in `deliver`; the pairs outlive the call as well.
+            unsafe { receive(context, &raw const callback, time, failure) };
+        })
+    }
+
+    /// Calls the C++ side with the context and the place for a failure, which it returns.
+    fn call(&self, callback: impl FnOnce(*mut c_void, *mut Buffer)) -> Option<String> {
         // The callback may call `exit`: this thread must have asked before.
         let _ = thread_data_is_gone();
         let mut failure = Buffer { data: std::ptr::null_mut(), length: 0, capacity: 0 };
-        request.lend(|pieces| {
-            let time = Input::lend(time.map(str::as_bytes));
-            // SAFETY: the context is not released before the last callback has returned (see `let_go`); the
-            // octets and the buffer outlive the call.
-            unsafe { deliver(self.context, pieces.as_ptr(), pieces.len(), time, &raw mut failure) };
-        });
+        callback(self.context, &raw mut failure);
         if failure.data.is_null() {
             return None;
         }
@@ -687,28 +787,26 @@ fn credentials(bytes: Option<&[u8]>) -> RtiResult<Option<Credentials>> {
 
 /// `mrti_connect`
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mrti_connect(
     ambassador: i64,
     callback_model: i32,
-    deliver: Option<Deliver>,
-    release: Option<Release>,
-    context: *mut c_void,
+    receiver: *const Receiver,
     configuration: Input,
     credentials: Input,
     result: *mut Buffer,
     failure: *mut Buffer,
 ) -> i32 {
     // Before anything can fail: the context is released in every case.
-    let sink = Sink { deliver, release: Mutex::new(release), context };
+    // SAFETY: null or valid for the duration of the call.
+    let sink = unsafe { receiver.as_ref() }.map(Sink::new);
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, move || {
-            let sink = Arc::new(sink);
+            let sink = sink.map(Arc::new);
             let ambassador = AMBASSADORS.get_own(ambassador)?;
-            if sink.deliver.is_none() {
-                return Err(RtiError::internal("the receiver of the callbacks is missing"));
-            }
+            let sink = sink
+                .filter(|sink| sink.deliver.is_some())
+                .ok_or_else(|| RtiError::internal("the receiver of the callbacks is missing"))?;
             let model = match callback_model {
                 0 => CallbackModel::Immediate,
                 1 => CallbackModel::Evoked,
@@ -922,6 +1020,47 @@ pub unsafe extern "C" fn mrti_call(
             let ambassador = AMBASSADORS.get(ambassador)?;
             let request = decode(received(request, pieces, "the call request")?, "call request")?;
             fill(response, ambassador.call(request)?.encode_to_vec());
+            Ok(())
+        })
+    }
+}
+
+/// The values of a call.
+///
+/// # Safety
+/// See the documentation of the module; `values` is null or points to `count` pairs, whose octets are lent like
+/// every input.
+unsafe fn pairs<'a>(values: *const Pair, count: usize) -> impl Iterator<Item = (&'a [u8], &'a [u8])> + Clone {
+    // SAFETY: promised by the caller.
+    let values = if values.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(values, count) } };
+    // SAFETY: promised by the caller.
+    let octets = |input: Input| unsafe { input.optional() }.unwrap_or_default();
+    values.iter().map(move |pair: &'a Pair| (octets(pair.handle), octets(pair.value)))
+}
+
+/// `mrti_send`
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mrti_send(
+    ambassador: i64,
+    service: i32,
+    message: *const Carried,
+    response: *mut Buffer,
+    failure: *mut Buffer,
+) -> i32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        guard(failure, || {
+            let ambassador = AMBASSADORS.get(ambassador)?;
+            let message = message.as_ref().ok_or_else(|| RtiError::internal("the message is missing"))?;
+            let sent = Sent {
+                subject: message.subject.optional().unwrap_or_default(),
+                values: pairs(message.values, message.count),
+                tag: message.tag.optional().unwrap_or_default(),
+            };
+            let answer = ambassador.call(values::request(service, sent)?)?;
+            if !values::is_done(service, &answer) {
+                fill(response, answer.encode_to_vec());
+            }
             Ok(())
         })
     }

@@ -2,7 +2,7 @@
 //! of `include/microrti_core.h`.
 //!
 //! What crosses the boundary is a number, a UTF-8 string or a serialized Federate Protocol message (Annex D
-//! of IEEE Std 1516.1-2025).
+//! of IEEE Std 1516.1-2025), and the octets themselves for the services and the callbacks that carry values.
 //!
 //! * The RTI ambassador of the Rust client keeps the state of the connection: Connect, Disconnect, Join and
 //!   Resign Federation Execution, Evoke Callback, Evoke Multiple Callbacks, Enable and Disable Callbacks go
@@ -14,6 +14,7 @@
 //! * Who waits for the callback in progress, and what is done when that would never end, is in [`waiting`].
 //! * What happens when the process ends is in [`ending`] and [`link`].
 //! * Large values cross without a copy, as [`pieces`] of a message.
+//! * The services and the callbacks with [`values`], which a federate uses most, cross without a message.
 //! * [`ffi`] is the only file with `unsafe` code: it turns the pointers of a call into slices and back.
 
 mod ambassador;
@@ -23,4 +24,5 @@ pub mod ffi;
 mod link;
 mod pieces;
 mod registry;
+mod values;
 mod waiting;

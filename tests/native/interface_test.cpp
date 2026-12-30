@@ -66,6 +66,36 @@ namespace
       return text + ") -> " + result;
    }
 
+   // What a type of native/src/ffi.rs is in the header.
+   std::string inC(std::string const& type)
+   {
+      static std::map<std::string, std::string> const types{
+         {"i32", "int32_t"},
+         {"i64", "int64_t"},
+         {"u32", "uint32_t"},
+         {"f64", "double"},
+         {"Input", "mrti_bytes"},
+         {"*const Input", "mrti_bytes const*"},
+         {"usize", "size_t"},
+         {"*const u8", "const uint8_t*"},
+         {"*mut u8", "uint8_t*"},
+         {"*mut Buffer", "mrti_buffer*"},
+         {"*mut i32", "int32_t*"},
+         {"*mut i64", "int64_t*"},
+         {"*mut f64", "double*"},
+         {"*mut c_void", "void*"},
+         {"*const Pair", "mrti_pair const*"},
+         {"Carried", "mrti_message"},
+         {"*const Carried", "mrti_message const*"},
+         {"*const Callback", "mrti_received const*"},
+         {"*const Receiver", "mrti_receiver const*"},
+         {"Option<AtExit>", "mrti_at_exit"},
+         {"Option<Deliver>", "mrti_deliver"},
+         {"Option<Receive>", "mrti_receive"},
+         {"Option<Release>", "mrti_release"}};
+      return types.count(type) != 0 ? types.at(type) : "unknown type " + type;
+   }
+
    Functions ofTheHeader()
    {
       std::string const text = withoutComments(file("/include/microrti_core.h"));
@@ -87,22 +117,6 @@ namespace
 
    Functions ofTheCore()
    {
-      std::map<std::string, std::string> const inC{
-         {"i32", "int32_t"},
-         {"i64", "int64_t"},
-         {"u32", "uint32_t"},
-         {"f64", "double"},
-         {"Input", "mrti_bytes"},
-         {"*const Input", "mrti_bytes const*"},
-         {"usize", "size_t"},
-         {"*mut Buffer", "mrti_buffer*"},
-         {"*mut i32", "int32_t*"},
-         {"*mut i64", "int64_t*"},
-         {"*mut f64", "double*"},
-         {"*mut c_void", "void*"},
-         {"Option<AtExit>", "mrti_at_exit"},
-         {"Option<Deliver>", "mrti_deliver"},
-         {"Option<Release>", "mrti_release"}};
       std::string const text = file("/src/ffi.rs");
       std::regex const definition("#\\[unsafe\\(no_mangle\\)\\][^{]*?extern \"C\" fn (\\w+)"
                                   "\\(([^)]*)\\)( -> (\\w+))? \\{");
@@ -110,13 +124,78 @@ namespace
       for (std::sregex_iterator it(text.begin(), text.end(), definition), end; it != end; ++it) {
          std::vector<std::string> types;
          for (std::string const& one : parameters((*it)[2])) {
-            std::string const type = one.substr(one.find(": ") + 2);
-            types.push_back(inC.count(type) != 0 ? inC.at(type) : "unknown type " + type);
+            types.push_back(inC(one.substr(one.find(": ") + 2)));
          }
-         functions[(*it)[1]] = signature(types, (*it)[4].matched ? inC.at((*it)[4]) : "void");
+         functions[(*it)[1]] = signature(types, (*it)[4].matched ? inC((*it)[4]) : "void");
       }
       return functions;
    }
+
+   // Name of a structure or of a type of function to its members or parameters, in order, as C types.
+   using Layouts = std::map<std::string, std::string>;
+
+   Layouts layoutsOfTheHeader()
+   {
+      std::string const text = withoutComments(file("/include/microrti_core.h"));
+      Layouts layouts;
+      std::regex const structure("typedef struct (\\w+) \\{([^}]*)\\} \\w+;");
+      for (std::sregex_iterator it(text.begin(), text.end(), structure), end; it != end; ++it) {
+         std::istringstream members((*it)[2]);
+         for (std::string one; std::getline(members, one, ';');) {
+            std::smatch parts;
+            std::string const member = squeeze(one);
+            if (std::regex_match(member, parts, std::regex("(.*\\W)(\\w+)"))) {
+               layouts[(*it)[1]] += parts[2].str() + ": " + squeeze(parts[1]) + "; ";
+            }
+         }
+      }
+      std::regex const function("typedef void \\(\\*(\\w+)\\)\\(([^)]*)\\);");
+      for (std::sregex_iterator it(text.begin(), text.end(), function), end; it != end; ++it) {
+         for (std::string const& one : parameters((*it)[2])) {
+            std::smatch parts;
+            if (std::regex_match(one, parts, std::regex("(.*\\W)(\\w+)"))) {
+               layouts[(*it)[1]] += parts[2].str() + ": " + squeeze(parts[1]) + "; ";
+            }
+         }
+      }
+      return layouts;
+   }
+
+   Layouts layoutsOfTheCore()
+   {
+      std::string const text = file("/src/ffi.rs");
+      std::map<std::string, std::string> const names{
+         {"Input", "mrti_bytes"},       {"Buffer", "mrti_buffer"},     {"Pair", "mrti_pair"},
+         {"Carried", "mrti_message"},   {"Callback", "mrti_received"}, {"Receiver", "mrti_receiver"},
+         {"Deliver", "mrti_deliver"},   {"Receive", "mrti_receive"},   {"Release", "mrti_release"}};
+      auto const name = [&](std::string const& type) {
+         return names.count(type) != 0 ? names.at(type) : "unknown type " + type;
+      };
+      Layouts layouts;
+      std::regex const definition("(#\\[repr\\(C\\)\\]\\s+(#\\[derive[^\\n]*\\s+)?pub struct (\\w+) \\{([^}]*)\\})"
+                                  "|(pub type (\\w+) = unsafe extern \"C\" fn\\(([^)]*)\\);)");
+      for (std::sregex_iterator it(text.begin(), text.end(), definition), end; it != end; ++it) {
+         bool const structure = (*it)[1].matched;
+         std::string& layout = layouts[name(structure ? (*it)[3] : (*it)[6])];
+         for (std::string const& one : parameters(structure ? (*it)[4] : (*it)[7])) {
+            layout += one.substr(0, one.find(": ")) + ": " + inC(one.substr(one.find(": ") + 2)) + "; ";
+         }
+      }
+      return layouts;
+   }
+}
+
+TEST_CASE("the structures and the types of functions of the header are those of the core")
+{
+   Layouts const header = layoutsOfTheHeader();
+   Layouts const defined = layoutsOfTheCore();
+   CHECK(header.size() == 9);
+   for (auto const& layout : header) {
+      CAPTURE(layout.first);
+      REQUIRE(defined.count(layout.first) == 1);
+      CHECK(layout.second == defined.at(layout.first));
+   }
+   CHECK(defined.size() == header.size());
 }
 
 TEST_CASE("the header declares the functions the core defines, with the same types")

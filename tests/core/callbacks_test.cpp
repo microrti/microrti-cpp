@@ -35,6 +35,7 @@
 #include "core/delivery.h"
 #include "core/federate_gate.h"
 #include "core/mock.h"
+#include "core/recorder.h"
 #include "core/samples.h"
 #include "doctest.h"
 
@@ -45,35 +46,6 @@ namespace
 {
    // Only a failing test waits that long.
    std::chrono::seconds const PATIENCE(30);
-
-   struct Called
-   {
-      std::string message;
-      std::map<std::string, std::string> fields;
-   };
-
-   class Recorder : public FederateAmbassador
-   {
-   public:
-      std::vector<Called> calls;
-
-      struct Record
-      {
-         Recorder& recorder;
-
-         Record(Recorder& owner, char const* message) : recorder(owner)
-         {
-            recorder.calls.push_back(Called{message, {}});
-         }
-         template <class T>
-         void field(char const* name, T const& value)
-         {
-            recorder.calls.back().fields[name] = say(value);
-         }
-      };
-
-#include "core/recorder.inc"
-   };
 
    // Runs a function in the callback `Federation Synchronized`, which any test can send.
    class Acting : public NullFederateAmbassador
@@ -134,36 +106,6 @@ namespace
       }
       return true;
    }
-
-   // What the library tells about the exceptions of callbacks while this object lives.
-   class Failures
-   {
-   public:
-      Failures()
-      {
-         microrti::setCallbackFailureHandler([this](microrti::CallbackFailure const& failure) {
-            std::lock_guard<std::mutex> const lock(_mutex);
-            _told += toUtf8(failure.callback + L"|" + failure.exception + L"|" + failure.text + L"\n");
-         });
-      }
-      ~Failures()
-      {
-         microrti::setCallbackFailureHandler(microrti::CallbackFailureHandler());
-      }
-      Failures(Failures const&) = delete;
-      Failures& operator=(Failures const&) = delete;
-
-      // A line for each: the callback, the exception and its text.
-      std::string told()
-      {
-         std::lock_guard<std::mutex> const lock(_mutex);
-         return _told;
-      }
-
-   private:
-      std::mutex _mutex;
-      std::string _told;
-   };
 
    // What a function writes on the standard error stream: less than a pipe holds.
    std::string writtenBy(std::function<void()> const& function)

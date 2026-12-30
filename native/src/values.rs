@@ -1,0 +1,225 @@
+//! The services and callbacks that carry values, without a message in between.
+//!
+//! The client takes and gives messages as structures whose octets are [`Bytes`]. What the C++ side sends is put in
+//! such a structure from its slices, and what the RTI sends is read from it where it is: nothing is serialized
+//! inside the process.
+
+use microrti_client::proto::call_request::CallRequest as Service;
+use microrti_client::proto::call_response::CallResponse as Answer;
+use microrti_client::proto::callback_request::CallbackRequest as Callback;
+use microrti_client::proto::{
+    CallRequest, CallResponse, CallbackRequest, InteractionClassHandle, ParameterHandle,
+    ParameterHandleValue, ParameterHandleValueMap, SendInteractionRequest,
+};
+use microrti_client::{RtiError, RtiResult};
+use prost::bytes::Bytes;
+
+use crate::pieces::LENT_FROM;
+
+/// The number of an alternative of `CallRequest`.
+const SEND_INTERACTION: i32 = 64;
+
+/// The number of an alternative of `CallbackRequest`.
+const RECEIVE_INTERACTION: i32 = 33;
+
+/// What a service sends. The values are pairs of a handle and its value.
+pub struct Sent<'a, V> {
+    /// The interaction class.
+    pub subject: &'a [u8],
+    pub values: V,
+    pub tag: &'a [u8],
+}
+
+/// The octets of a request, which outlive the call: the small ones side by side in one allocation, each large
+/// value in one of its own, as aligned as the allocator makes it.
+struct Copies {
+    small: Bytes,
+}
+
+impl Copies {
+    fn of<'a>(all: impl Iterator<Item = &'a [u8]> + Clone) -> Self {
+        let small = all.filter(|octets| octets.len() < LENT_FROM);
+        let mut together = Vec::with_capacity(small.clone().map(<[u8]>::len).sum());
+        small.for_each(|octets| together.extend_from_slice(octets));
+        Copies { small: together.into() }
+    }
+
+    /// The copy of the next octets, which come in the order they were given in.
+    fn next(&mut self, octets: &[u8]) -> Bytes {
+        if octets.is_empty() {
+            Bytes::new()
+        } else if octets.len() < LENT_FROM {
+            self.small.split_to(octets.len())
+        } else {
+            Bytes::copy_from_slice(octets)
+        }
+    }
+
+    fn parameters<'a>(
+        &mut self,
+        values: impl Iterator<Item = (&'a [u8], &'a [u8])>,
+    ) -> ParameterHandleValueMap {
+        let pair = |(handle, value)| ParameterHandleValue {
+            parameter_handle: Some(ParameterHandle { data: self.next(handle) }),
+            value: self.next(value),
+        };
+        ParameterHandleValueMap { parameter_handle_value: values.map(pair).collect() }
+    }
+}
+
+/// The request of a service, by its number.
+pub fn request<'a, V>(service: i32, sent: Sent<'a, V>) -> RtiResult<CallRequest>
+where
+    V: Iterator<Item = (&'a [u8], &'a [u8])> + Clone,
+{
+    let values = sent.values.clone().flat_map(|(handle, value)| [handle, value]);
+    let mut copies = Copies::of([sent.subject].into_iter().chain(values).chain([sent.tag]));
+    // The fields take their octets in the order of `Copies::of`.
+    let request = match service {
+        SEND_INTERACTION => Service::SendInteractionRequest(SendInteractionRequest {
+            interaction_class: Some(InteractionClassHandle { data: copies.next(sent.subject) }),
+            parameter_values: Some(copies.parameters(sent.values)),
+            user_supplied_tag: copies.next(sent.tag),
+        }),
+        other => return Err(RtiError::internal(format!("the service {other} sends no values"))),
+    };
+    Ok(CallRequest { call_request: Some(request) })
+}
+
+/// Whether the answer to one of these services says no more than that the RTI has done it.
+pub fn is_done(service: i32, answer: &CallResponse) -> bool {
+    matches!((service, &answer.call_response), (SEND_INTERACTION, Some(Answer::SendInteractionResponse(_))))
+}
+
+/// A callback that carries values, read where it is. A handle that is absent is `None`.
+pub struct Received<'a> {
+    /// The number of the callback.
+    pub callback: i32,
+    /// The interaction class.
+    pub subject: Option<&'a [u8]>,
+    pub values: Values<'a>,
+    pub tag: &'a [u8],
+    pub transportation: Option<&'a [u8]>,
+    pub producer: Option<&'a [u8]>,
+}
+
+/// The pairs of a handle and its value.
+pub enum Values<'a> {
+    Parameters(&'a [ParameterHandleValue]),
+}
+
+impl<'a> Values<'a> {
+    pub fn len(&self) -> usize {
+        match self {
+            Values::Parameters(values) => values.len(),
+        }
+    }
+
+    /// Calls `with` with each pair in turn.
+    pub fn for_each(&self, mut with: impl FnMut(Option<&'a [u8]>, &'a [u8])) {
+        match self {
+            Values::Parameters(values) => values
+                .iter()
+                .for_each(|pair| with(pair.parameter_handle.as_ref().map(|it| &it.data[..]), &pair.value)),
+        }
+    }
+}
+
+impl<'a> Received<'a> {
+    /// The callback, if it is one of these.
+    pub fn of(request: &'a CallbackRequest) -> Option<Self> {
+        match request.callback_request.as_ref()? {
+            // What it carries besides is for the path of the messages.
+            Callback::ReceiveInteraction(it) if it.optional_sent_regions.is_none() => Some(Received {
+                callback: RECEIVE_INTERACTION,
+                subject: it.interaction_class.as_ref().map(|handle| &handle.data[..]),
+                values: Values::Parameters(
+                    it.parameter_values.as_ref().map_or(&[], |map| &map.parameter_handle_value),
+                ),
+                tag: &it.user_supplied_tag,
+                transportation: it.transportation_type.as_ref().map(|handle| &handle.data[..]),
+                producer: it.producing_federate.as_ref().map(|handle| &handle.data[..]),
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prost::Message;
+
+    use super::*;
+
+    const LARGE: usize = LENT_FROM;
+
+    fn sent<'a>(
+        subject: &'a [u8],
+        values: &'a [(Vec<u8>, Vec<u8>)],
+        tag: &'a [u8],
+    ) -> Sent<'a, impl Iterator<Item = (&'a [u8], &'a [u8])> + Clone> {
+        Sent { subject, values: values.iter().map(|(handle, value)| (&handle[..], &value[..])), tag }
+    }
+
+    /// The number of the field a message with one alternative begins with.
+    fn number(message: &impl Message) -> i32 {
+        let octets = message.encode_to_vec();
+        let mut key = 0;
+        for (place, octet) in octets.iter().enumerate() {
+            key |= i32::from(octet & 0x7f) << (7 * place);
+            if octet & 0x80 == 0 {
+                break;
+            }
+        }
+        key >> 3
+    }
+
+    #[test]
+    fn the_numbers_are_those_of_the_messages() {
+        assert_eq!(number(&request(SEND_INTERACTION, sent(b"c", &[], b"")).unwrap()), SEND_INTERACTION);
+        let callback = Callback::ReceiveInteraction(Default::default());
+        let message = CallbackRequest { callback_request: Some(callback) };
+        assert_eq!(Received::of(&message).unwrap().callback, number(&message));
+    }
+
+    #[test]
+    fn a_service_without_values_is_refused() {
+        for service in [0, 1, SEND_INTERACTION - 1, SEND_INTERACTION + 1, -1] {
+            assert!(request(service, sent(b"c", &[], b"")).is_err(), "{service}");
+        }
+    }
+
+    #[test]
+    fn every_octet_is_in_its_place_whatever_the_sizes() {
+        let sizes = [0, 1, 7, LARGE - 1, LARGE, LARGE + 1];
+        for first in sizes {
+            for second in sizes {
+                for tag in sizes {
+                    let values = [(b"one".to_vec(), vec![1; first]), (b"three".to_vec(), vec![2; second])];
+                    let tag = vec![3; tag];
+                    let made = request(SEND_INTERACTION, sent(b"class", &values, &tag)).unwrap();
+                    let Some(Service::SendInteractionRequest(made)) = made.call_request else { panic!() };
+                    assert_eq!(made.interaction_class.unwrap().data, &b"class"[..]);
+                    assert_eq!(made.user_supplied_tag, tag);
+                    let pairs = made.parameter_values.unwrap().parameter_handle_value;
+                    assert_eq!(pairs.len(), 2);
+                    for (pair, (handle, value)) in pairs.iter().zip(&values) {
+                        assert_eq!(pair.parameter_handle.as_ref().unwrap().data, handle);
+                        assert_eq!(pair.value, value);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_value_is_alone_in_its_allocation() {
+        let values = [(b"one".to_vec(), vec![1; LARGE])];
+        let made = request(SEND_INTERACTION, sent(b"class", &values, b"tag")).unwrap();
+        let Some(Service::SendInteractionRequest(made)) = made.call_request else { panic!() };
+        let mut pairs = made.parameter_values.unwrap().parameter_handle_value;
+        let value = pairs.pop().unwrap().value;
+        // Alone, and the only owner: its octets can be had back.
+        assert_eq!(value.try_into_mut().map(|octets| octets.len()), Ok(LARGE));
+    }
+}

@@ -31,6 +31,7 @@ namespace microrti
          {
          }
          explicit Octets(std::string const& text) : Octets(text.data(), text.size()) {}
+         explicit Octets(mrti_bytes bytes) : Octets(bytes.data, bytes.length) {}
       };
 
       // From this size on a value is a piece of its own: it costs less to copy a smaller one.

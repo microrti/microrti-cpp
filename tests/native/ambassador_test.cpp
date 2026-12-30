@@ -32,8 +32,8 @@ namespace
       return {
          {"mrti_connect",
           [&receiver](int64_t id, mrti_buffer* failure) {
-             return mrti_connect(id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing, nothing,
-                                 nullptr, failure);
+             return connectWith(id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing, nothing,
+                                nullptr, failure);
           }},
          {"mrti_disconnect", [](int64_t id, mrti_buffer* failure) { return mrti_disconnect(id, failure); }},
          {"mrti_close", [](int64_t id, mrti_buffer* failure) { return mrti_close(id, failure); }},
@@ -55,6 +55,11 @@ namespace
           [](int64_t id, mrti_buffer* failure) { return mrti_within_callback(id, &out, failure); }},
          {"mrti_call",
           [](int64_t id, mrti_buffer* failure) { return callInOnePiece(id, lend(request), nullptr, failure); }},
+         {"mrti_send",
+          [](int64_t id, mrti_buffer* failure) {
+             mrti_message const message{};
+             return mrti_send(id, sendInteraction, &message, nullptr, failure);
+          }},
          {"mrti_mock_push_reply",
           [](int64_t id, mrti_buffer* failure) { return mrti_mock_push_reply(id, lend(request), failure); }},
          {"mrti_mock_push_exception",
@@ -95,7 +100,7 @@ TEST_CASE("a number that is unknown or released is refused by every function")
       }
       mrti_ambassador_free(id);
    }
-   CHECK(refused == 5 * 19);
+   CHECK(refused == 5 * 20);
    // Connect failed five times: its context was released each time.
    CHECK(receiver.released() == 5);
 }
@@ -184,8 +189,8 @@ TEST_CASE("Connect sends the configuration and the credentials it is given")
       unsigned const response = alternative(variant.expected) + 1;
       std::string const answer = field(response, field(1, number(1, 1) + number(3, 2) + field(4, "read")));
       REQUIRE(mrti_mock_push_reply(rti.id, lend(answer), failure) == MRTI_OK);
-      REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver,
-                           variant.configuration, variant.credentials, result, failure)
+      REQUIRE(connectWith(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver,
+                          variant.configuration, variant.credentials, result, failure)
               == MRTI_OK);
       CHECK(rti.requests() == std::vector<std::string>{variant.expected});
       CHECK(value(result.text(), 1) == 1);
@@ -213,13 +218,13 @@ TEST_CASE("a Connect that fails releases its context before it returns")
    SUBCASE("for a message that is none")
    {
       Buffer failure;
-      CHECK(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, lend(garbage),
-                         nothing, nullptr, failure)
+      CHECK(connectWith(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, lend(garbage),
+                        nothing, nullptr, failure)
             == MRTI_FAILED);
       CHECK(failure.text().find("RTIinternalError\nmalformed RTI configuration") == 0);
       CHECK(receiver.released() == ++released);
-      CHECK(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing,
-                         lend(garbage), nullptr, failure)
+      CHECK(connectWith(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing,
+                        lend(garbage), nullptr, failure)
             == MRTI_FAILED);
       CHECK(failure.text().find("RTIinternalError\nmalformed credentials") == 0);
       CHECK(receiver.released() == ++released);
@@ -228,11 +233,13 @@ TEST_CASE("a Connect that fails releases its context before it returns")
    SUBCASE("without a function that delivers")
    {
       Buffer failure;
-      CHECK(mrti_connect(rti.id, MRTI_EVOKED, nullptr, Receiver::release, &receiver, nothing, nothing, nullptr,
-                         failure)
+      CHECK(connectWith(rti.id, MRTI_EVOKED, nullptr, Receiver::release, &receiver, nothing, nothing, nullptr,
+                        failure)
             == MRTI_FAILED);
       CHECK(failure.name() == internalError);
       CHECK(receiver.released() == ++released);
+      CHECK(mrti_connect(rti.id, MRTI_EVOKED, nullptr, nothing, nothing, nullptr, failure) == MRTI_FAILED);
+      CHECK(failure.text() == "RTIinternalError\nthe receiver of the callbacks is missing");
       CHECK(rti.connect(MRTI_EVOKED, receiver) == "");
    }
    SUBCASE("for an exception of the RTI")
@@ -282,8 +289,8 @@ TEST_CASE("a connection without a release function")
    Receiver receiver;
    Ambassador rti(newMock());
    Buffer failure;
-   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, nullptr, &receiver, nothing, nothing, nullptr,
-                        failure)
+   REQUIRE(connectWith(rti.id, MRTI_EVOKED, Receiver::deliver, nullptr, &receiver, nothing, nothing, nullptr,
+                       failure)
            == MRTI_OK);
    rti.push(federationSaved);
    CHECK(rti.evoke(0) == "");
@@ -550,6 +557,59 @@ TEST_CASE("a request may come in pieces, cut anywhere")
    CHECK(rti.requests().empty());
 }
 
+TEST_CASE("the octets of a service with values may change once it has returned")
+{
+   Receiver receiver;
+   Ambassador rti(newMock());
+   REQUIRE(rti.connect(MRTI_EVOKED, receiver) == "");
+   rti.requests();
+   for (size_t const size : {size_t{0}, size_t{1}, size_t{4095}, size_t{4096}, size_t{4097}, size_t{1} << 20}) {
+      CAPTURE(size);
+      std::string subject = "class";
+      std::string handle = "handle";
+      std::string value(size, 'v');
+      std::string tag(size, 't');
+      mrti_pair const pair{lend(handle), lend(value)};
+      std::string const values = size == 0 ? field(1, field(1, field(1, handle)))
+                                           : field(1, field(1, field(1, handle)) + field(2, value));
+      std::string const expected =
+         field(1, field(1, subject)) + field(2, values) + (size == 0 ? std::string() : field(3, tag));
+      Buffer response;
+      Buffer failure;
+      mrti_message const message{lend(subject), &pair, 1, lend(tag)};
+      CHECK(mrti_send(rti.id, sendInteraction, &message, response, failure) == MRTI_OK);
+      CHECK_FALSE(response.given());
+      CHECK_FALSE(failure.given());
+      for (std::string* octets : {&subject, &handle, &value, &tag}) {
+         octets->assign(octets->size(), 'x');
+      }
+      CHECK(rti.requests() == std::vector<std::string>{field(sendInteraction, expected)});
+   }
+}
+
+TEST_CASE("a service with values that is asked for wrongly does not reach the RTI")
+{
+   Receiver receiver;
+   Ambassador rti(newMock());
+   REQUIRE(rti.connect(MRTI_EVOKED, receiver) == "");
+   rti.requests();
+   Buffer response;
+   Buffer failure;
+   mrti_message const message{};
+   for (int32_t const service : {0, -1, 1, 38, 1000}) {
+      CHECK(mrti_send(rti.id, service, &message, response, failure) == MRTI_FAILED);
+      CHECK(failure.text() == "RTIinternalError\nthe service " + std::to_string(service) + " sends no values");
+   }
+   CHECK(mrti_send(rti.id, sendInteraction, nullptr, response, failure) == MRTI_FAILED);
+   CHECK(failure.text() == "RTIinternalError\nthe message is missing");
+   CHECK_FALSE(response.given());
+   CHECK(rti.requests().empty());
+   // Without a place for the answer it is lost, and nothing else.
+   REQUIRE(mrti_mock_push_exception(rti.id, lend("SaveInProgress"), lend("wait"), failure) == MRTI_OK);
+   CHECK(mrti_send(rti.id, sendInteraction, &message, nullptr, nullptr) == MRTI_OK);
+   CHECK(rti.requests().size() == 1);
+}
+
 TEST_CASE("the large values of a callback are pieces of their own, and nothing else is")
 {
    struct Seen
@@ -564,7 +624,7 @@ TEST_CASE("the large values of a callback are pieces of their own, and nothing e
    };
    Ambassador rti(newMock());
    Buffer failure;
-   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, deliver, nullptr, &seen, nothing, nothing, nullptr, failure)
+   REQUIRE(connectWith(rti.id, MRTI_EVOKED, deliver, nullptr, &seen, nothing, nothing, nullptr, failure)
            == MRTI_OK);
    std::string const small(4095, 's');
    std::string const large(4096, 'l');
@@ -599,7 +659,7 @@ TEST_CASE("an empty failure is a failure, and text that is no UTF-8 is repaired"
       first = false;
    };
    bool first = true;
-   REQUIRE(mrti_connect(rti.id, MRTI_EVOKED, deliver, nullptr, &first, nothing, nothing, nullptr, failure)
+   REQUIRE(connectWith(rti.id, MRTI_EVOKED, deliver, nullptr, &first, nothing, nothing, nullptr, failure)
            == MRTI_OK);
    rti.push(federationSaved);
    rti.push(federationSaved);

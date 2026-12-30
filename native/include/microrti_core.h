@@ -13,6 +13,9 @@
  * to copy to put the message together. A message in one piece is as good as any other. In those the core gives,
  * a value is never cut, and one of 4096 octets or more is a piece of its own, at any address.
  *
+ * The services and the callbacks that carry values, which a federate uses most, cross without a message: a
+ * structure points to the octets where they are, and whoever is called copies what it keeps.
+ *
  * Every function that returns int32_t returns MRTI_OK, or MRTI_FAILED with the failure in its last
  * argument: the name of a standard exception, a line feed, the details. A panic of the core is such a
  * failure (RTIinternalError). No C++ exception may leave a function given to the core.
@@ -128,7 +131,7 @@ extern "C" {
 #endif
 
 /* Changes when this file changes in a way that breaks a caller; mrti_abi_version returns it. */
-#define MRTI_ABI_VERSION 3u
+#define MRTI_ABI_VERSION 4u
 
 #define MRTI_OK 0
 #define MRTI_FAILED 1
@@ -156,9 +159,44 @@ typedef struct mrti_buffer {
 typedef void (*mrti_deliver)(void* context, mrti_bytes const* request, size_t pieces, mrti_bytes time_name,
                              mrti_buffer* failure);
 
+/* A parameter, by its handle, and its value. */
+typedef struct mrti_pair {
+   mrti_bytes handle;
+   mrti_bytes value;
+} mrti_pair;
+
+/* What a service or a callback with values carries. Null octets are the same as none here. */
+typedef struct mrti_message {
+   mrti_bytes subject;      /* the handle of the interaction class */
+   mrti_pair const* values; /* `count` of them */
+   size_t count;
+   mrti_bytes tag;
+} mrti_message;
+
+/* A callback with values. */
+typedef struct mrti_received {
+   int32_t callback; /* the number of its alternative in CallbackRequest */
+   mrti_message message;
+   mrti_bytes transportation;
+   mrti_bytes producer;
+} mrti_received;
+
+/* Delivers one callback with values: Receive Interaction, without time nor regions. Everything `received` points
+ * to is lent until this function returns; a value may be at any address. The rest is as for mrti_deliver. */
+typedef void (*mrti_receive)(void* context, mrti_received const* received, mrti_bytes time_name,
+                             mrti_buffer* failure);
+
 /* Called exactly once per context given to mrti_connect, also when it fails, when the core will not use
  * the context any more: see "The end of a connection" above. May be null. */
 typedef void (*mrti_release)(void* context);
+
+/* Where the callbacks of a connection go. Without `receive` every callback goes to `deliver`, as a message. */
+typedef struct mrti_receiver {
+   mrti_deliver deliver;
+   mrti_receive receive; /* may be null */
+   mrti_release release; /* may be null */
+   void* context;
+} mrti_receiver;
 
 /* Callback models of mrti_connect: the numbers of the enumeration CallbackModel of the C++ API. */
 #define MRTI_IMMEDIATE 0
@@ -196,9 +234,9 @@ void mrti_ambassador_free(int64_t ambassador);
 /* `configuration`: a serialized RtiConfiguration or null. `credentials`: a serialized Credentials or null.
  * `result`: a serialized ConfigurationResult. MRTI_EVOKED: the callbacks are delivered inside the two evoke
  * functions, on the calling thread. MRTI_IMMEDIATE: on a thread of the core, one at a time; the first may
- * begin before mrti_connect has returned. */
-int32_t mrti_connect(int64_t ambassador, int32_t callback_model, mrti_deliver deliver, mrti_release release,
-                     void* context, mrti_bytes configuration, mrti_bytes credentials, mrti_buffer* result,
+ * begin before mrti_connect has returned. `receiver` itself is only read during the call. */
+int32_t mrti_connect(int64_t ambassador, int32_t callback_model, mrti_receiver const* receiver,
+                     mrti_bytes configuration, mrti_bytes credentials, mrti_buffer* result,
                      mrti_buffer* failure);
 int32_t mrti_disconnect(int64_t ambassador, mrti_buffer* failure);
 /* Ends the connection without Disconnect, whatever the state of the federate; the RTI sees it as lost, the
@@ -225,6 +263,12 @@ int32_t mrti_within_callback(int64_t ambassador, int32_t* within, mrti_buffer* f
 /* Any service without a function of its own above: a serialized CallRequest, in pieces. An exception of the RTI
  * is not a failure: it is the alternative ExceptionData of the CallResponse. */
 int32_t mrti_call(int64_t ambassador, mrti_bytes const* request, size_t pieces, mrti_buffer* response,
+                  mrti_buffer* failure);
+/* The same exchange for a service that sends values: Send Interaction (6.12) without time. `service` is the number
+ * of its alternative in CallRequest. Nothing refers to the octets of `message` once the function has returned.
+ * `response` stays empty when the RTI has done what it was asked; anything else, an exception to begin with, is the
+ * CallResponse, as mrti_call gives it. */
+int32_t mrti_send(int64_t ambassador, int32_t service, mrti_message const* message, mrti_buffer* response,
                   mrti_buffer* failure);
 
 /* ---- RTIs inside the process ---- */

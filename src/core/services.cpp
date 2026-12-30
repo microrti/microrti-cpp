@@ -769,13 +769,9 @@ namespace microrti
             ExceptionId::InteractionParameterNotDefined, ExceptionId::InteractionClassNotDefined,
             ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress, ExceptionId::FederateNotExecutionMember,
             ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(64);
-         writeHandle(request, 1, interactionClass);
-         writeHandleValueMap(request, 2, parameterValues);
-         request.lentOctets(3, octetsOf(userSuppliedTag));
-         request.end(message);
-         exchange(request, 65, raised);
+         LentValues const values(parameterValues);
+         mrti_message const message = values.with(octetsOf(interactionClass), octetsOf(userSuppliedTag));
+         send(64, message, 65, raised);
       }
 
       // Send Interaction service (6.12); wire message SendInteractionWithTimeRequest.

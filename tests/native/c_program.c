@@ -32,6 +32,7 @@ static const any_function every_function[] = {
    (any_function)mrti_state,
    (any_function)mrti_within_callback,
    (any_function)mrti_call,
+   (any_function)mrti_send,
    (any_function)mrti_embedded_new,
    (any_function)mrti_embedded_shared,
    (any_function)mrti_embedded_free,
@@ -80,6 +81,7 @@ int microrti_c_program(const char** problem)
    struct counts counts = {0, 0};
    mrti_bytes nothing = {NULL, 0};
    mrti_bytes callback;
+   mrti_receiver receiver;
    mrti_buffer result = {NULL, 0, 0};
    mrti_buffer failure = {NULL, 0, 0};
    int64_t ambassador = 0;
@@ -94,10 +96,13 @@ int microrti_c_program(const char** problem)
    }
    callback.data = federation_saved;
    callback.length = sizeof federation_saved;
+   receiver.deliver = deliver;
+   receiver.receive = NULL;
+   receiver.release = release;
+   receiver.context = &counts;
    if (mrti_mock_new(&ambassador, &failure) != MRTI_OK) {
       *problem = "mrti_mock_new";
-   } else if (mrti_connect(ambassador, MRTI_EVOKED, deliver, release, &counts, nothing, nothing, &result, &failure)
-              != MRTI_OK) {
+   } else if (mrti_connect(ambassador, MRTI_EVOKED, &receiver, nothing, nothing, &result, &failure) != MRTI_OK) {
       *problem = "mrti_connect";
    } else if (mrti_mock_push_callback(ambassador, callback, &failure) != MRTI_OK) {
       *problem = "mrti_mock_push_callback";

@@ -8,6 +8,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include <RTI/RangeBounds.h>
 #include <RTI/Typedefs.h>
@@ -65,6 +66,47 @@ namespace microrti
          writer.end(map);
       }
 
+      // The values of a map as the core takes them for a service: it reads the octets where they are, so the map must
+      // stay as it is meanwhile.
+      class LentValues
+      {
+      public:
+         template <class Map>
+         explicit LentValues(Map const& values) : _count(values.size())
+         {
+            if (_count > FEW) {
+               _many.resize(_count);
+            }
+            mrti_pair* pair = _count > FEW ? _many.data() : _few;
+            for (auto const& value : values) {
+               *pair++ = mrti_pair{where(octetsOf(value.first)), where(octetsOf(value.second))};
+            }
+         }
+         LentValues(LentValues const&) = delete;
+         LentValues& operator=(LentValues const&) = delete;
+
+         // A message with these values, valid as long as they are.
+         mrti_message with(Octets subject, Octets tag) const
+         {
+            return mrti_message{where(subject), _count > FEW ? _many.data() : _few, _count, where(tag)};
+         }
+
+      private:
+         static mrti_bytes where(Octets octets)
+         {
+            return mrti_bytes{octets.data, octets.size};
+         }
+
+         // Most messages have no more: they take no allocation.
+         enum : std::size_t
+         {
+            FEW = 8
+         };
+         std::size_t const _count;
+         mrti_pair _few[FEW];
+         std::vector<mrti_pair> _many;
+      };
+
       void writeRegionPairs(Writer& writer, int field,
                             rti1516_2025::AttributeHandleSetRegionHandleSetPairVector const& pairs);
 
@@ -109,6 +151,35 @@ namespace microrti
       // own; one that is a part of what came from the network is copied, and so is a small one.
       void receive(rti1516_2025::VariableLengthData& data, Octets value);
 
+      // Adds a pair to the values a federate gets with a callback.
+      template <class Map>
+      void receive(Map& values, Octets handle, Octets value)
+      {
+         // The RTI sends the handles in their order: the place is found at once.
+         auto const place =
+            values.emplace_hint(values.end(), std::piecewise_construct,
+                                std::forward_as_tuple(makeHandle<typename Map::key_type>(handle)),
+                                std::forward_as_tuple());
+         receive(place->second, value);
+      }
+
+      // The parts of a callback that came without a message.
+      template <class H>
+      H handleAt(mrti_bytes octets)
+      {
+         return makeHandle<H>(Octets(octets));
+      }
+
+      template <class Map>
+      Map valuesOf(mrti_message const& message)
+      {
+         Map values;
+         for (std::size_t i = 0; i < message.count; ++i) {
+            receive(values, Octets(message.values[i].handle), Octets(message.values[i].value));
+         }
+         return values;
+      }
+
       template <class Map>
       Map readHandleValueMap(Reader message)
       {
@@ -119,21 +190,18 @@ namespace microrti
                continue;
             }
             Reader pair = message.message();
-            typename Map::key_type handle;
+            Octets handle;
             Octets value;
             while (int const part = pair.next()) {
                if (part == 1) {
-                  handle = readHandle<typename Map::key_type>(pair.message());
+                  handle = readData(pair.message());
                } else if (part == 2) {
                   value = pair.octets();
                } else {
                   pair.skip();
                }
             }
-            // The RTI sends the handles in their order: the place is found at once.
-            auto const place = values.emplace_hint(values.end(), std::piecewise_construct,
-                                                   std::forward_as_tuple(handle), std::forward_as_tuple());
-            receive(place->second, value);
+            receive(values, handle, value);
          }
          return values;
       }

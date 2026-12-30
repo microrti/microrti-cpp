@@ -5,6 +5,7 @@ microrti_add_part_test(test_core_parts PARTS foundation time core SOURCES
    connection_test.cpp
    handles_test.cpp
    mock.cpp
+   paths_test.cpp
    samples.cpp
    schema.cpp
    services_test.cpp

@@ -1261,6 +1261,26 @@ namespace microrti
          }
       }
 
+      void dispatch(FederateAmbassador& receiver, mrti_received const& received)
+      {
+         mrti_message const& message = received.message;
+         switch (received.callback) {
+            case 33: { // ReceiveInteraction (6.13)
+               auto const interactionClass = handleAt<InteractionClassHandle>(message.subject);
+               auto const parameterValues = valuesOf<ParameterHandleValueMap>(message);
+               VariableLengthData userSuppliedTag;
+               receive(userSuppliedTag, Octets(message.tag));
+               auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
+               auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               receiver.receiveInteraction(interactionClass, parameterValues, userSuppliedTag, transportationType,
+                  producingFederate, nullptr);
+               break;
+            }
+            default:
+               throw WireError("the callback " + std::to_string(received.callback) + " carries no values");
+         }
+      }
+
       wchar_t const* nameOfCallback(int alternative)
       {
          switch (alternative) {

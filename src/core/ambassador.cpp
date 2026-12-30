@@ -229,10 +229,10 @@ namespace microrti
             // A connection that was lost ends here, after its callback in progress.
             GateLeave const outside;
             CoreBuffer failure;
+            mrti_receiver const receiver = newReceiver(_id, federateAmbassador);
             std::int32_t const outcome =
-               mrti_connect(_id, callbackModel == HLA_IMMEDIATE ? MRTI_IMMEDIATE : MRTI_EVOKED,
-                            &microrti_deliver_callback, &microrti_release_delivery,
-                            newDelivery(_id, federateAmbassador), lendOrNothing(configuration != nullptr, settings),
+               mrti_connect(_id, callbackModel == HLA_IMMEDIATE ? MRTI_IMMEDIATE : MRTI_EVOKED, &receiver,
+                            lendOrNothing(configuration != nullptr, settings),
                             lendOrNothing(credentials != nullptr, identity), result.out(), failure.out());
             if (outcome != MRTI_OK) {
                raise(Failure::of(failure), raised);
@@ -432,6 +432,50 @@ namespace microrti
 
       // ---- The exchange of the generated services ----
 
+      namespace
+      {
+         // The alternative `field` of a CallResponse, or the exception it holds.
+         Response responseIn(CoreBuffer octets, int field, RaisedList raised)
+         {
+            try {
+               Reader reader(octets.octets());
+               bool found = false;
+               Reader message;
+               while (int const alternative = reader.next()) {
+                  if (alternative == 1) {
+                     // ExceptionData (12.13.3.3 i)
+                     Failure failure;
+                     Reader exception = reader.message();
+                     while (int const part = exception.next()) {
+                        if (part == 1) {
+                           failure.name = toUtf8(exception.text());
+                        } else if (part == 2) {
+                           failure.details = exception.text();
+                        } else {
+                           exception.skip();
+                        }
+                     }
+                     if (failure.name.empty()) {
+                        failure.name = "RTIinternalError";
+                     }
+                     raise(failure, raised);
+                  } else if (alternative == field) {
+                     message = reader.message();
+                     found = true;
+                  } else {
+                     reader.skip();
+                  }
+               }
+               if (!found) {
+                  throw WireError("the response of another service");
+               }
+               return Response(std::move(octets), message);
+            } catch (WireError const& error) {
+               raiseMalformed(error);
+            }
+         }
+      }
+
       Response Ambassador::exchange(Writer const& request, int field, RaisedList raised) const
       {
          CoreBuffer octets;
@@ -439,47 +483,24 @@ namespace microrti
             CoreBuffer failure;
             std::vector<mrti_bytes> const pieces = request.pieces();
             mrti_bytes const whole = pieces.empty() ? lend(request.content()) : notGiven();
-            if (mrti_call(_id, pieces.empty() ? &whole : pieces.data(), pieces.empty() ? 1 : pieces.size(),
-                          octets.out(), failure.out()) != MRTI_OK) {
-               raise(Failure::of(failure), raised);
-            }
+            check(mrti_call(_id, pieces.empty() ? &whole : pieces.data(), pieces.empty() ? 1 : pieces.size(),
+                            octets.out(), failure.out()),
+                  failure, raised);
          }
-         try {
-            Reader reader(octets.octets());
-            bool found = false;
-            Reader message;
-            while (int const alternative = reader.next()) {
-               if (alternative == 1) {
-                  // ExceptionData (12.13.3.3 i)
-                  Failure failure;
-                  Reader exception = reader.message();
-                  while (int const part = exception.next()) {
-                     if (part == 1) {
-                        failure.name = toUtf8(exception.text());
-                     } else if (part == 2) {
-                        failure.details = exception.text();
-                     } else {
-                        exception.skip();
-                     }
-                  }
-                  if (failure.name.empty()) {
-                     failure.name = "RTIinternalError";
-                  }
-                  raise(failure, raised);
-               } else if (alternative == field) {
-                  message = reader.message();
-                  found = true;
-               } else {
-                  reader.skip();
-               }
-            }
-            if (!found) {
-               throw WireError("the response of another service");
-            }
-            return Response(std::move(octets), message);
-         } catch (WireError const& error) {
-            raiseMalformed(error);
+         return responseIn(std::move(octets), field, raised);
+      }
+
+      Response Ambassador::send(int service, mrti_message const& message, int field, RaisedList raised) const
+      {
+         CoreBuffer octets;
+         {
+            CoreBuffer failure;
+            check(mrti_send(_id, service, &message, octets.out(), failure.out()), failure, raised);
          }
+         if (octets.octets().data == nullptr) {
+            return Response(std::move(octets), Reader());
+         }
+         return responseIn(std::move(octets), field, raised);
       }
 
       void Ambassador::exchangeRangeBounds(Writer const& request, int field, RaisedList raised,

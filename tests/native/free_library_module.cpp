@@ -70,7 +70,7 @@ extern "C" __declspec(dllexport) bool keep(Events* events)
    std::string const configuration = core::field(2, "embedded:");
    std::string const request = core::field(core::listFederationExecutions, std::string());
    return EARLY && mrti_ambassador_new(&kept.ambassador, failure) == MRTI_OK &&
-          mrti_connect(kept.ambassador, MRTI_IMMEDIATE, deliver, release, nullptr, core::lend(configuration),
-                       core::nothing, response, failure) == MRTI_OK &&
+          core::connectWith(kept.ambassador, MRTI_IMMEDIATE, deliver, release, nullptr, core::lend(configuration),
+                            core::nothing, response, failure) == MRTI_OK &&
           core::callInOnePiece(kept.ambassador, core::lend(request), response, failure) == MRTI_OK;
 }

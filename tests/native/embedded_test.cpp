@@ -102,8 +102,8 @@ TEST_CASE("the password of an RTI")
       }
       std::string const credentials = field(1, "HLAplainTextPassword") + field(2, data);
       return outcome([&](mrti_buffer* failure) {
-         return mrti_connect(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing,
-                             lend(credentials), nullptr, failure);
+         return connectWith(rti.id, MRTI_EVOKED, Receiver::deliver, Receiver::release, &receiver, nothing,
+                            lend(credentials), nullptr, failure);
       });
    };
    CHECK(connect("closed") == "Unauthorized");

@@ -55,17 +55,14 @@ namespace microrti
          };
          thread_local InProgress const* InProgress::innermost = nullptr;
 
-         // `alternative` becomes the number of the callback as soon as it is known.
-         void deliver(Delivery& delivery, Reader reader, Octets timeName, int& alternative)
+         // Runs `call` as one callback of the connection.
+         template <class Call>
+         void deliver(Delivery& delivery, mrti_bytes timeName, Call const& call)
          {
-            alternative = reader.next();
-            if (alternative == 0) {
-               throw WireError("a callback request without a callback");
-            }
-            delivery.times.use(timeName);
+            delivery.times.use(Octets(timeName));
             InProgress const inProgress(delivery);
             GatePass const pass(*delivery.gate);
-            dispatch(delivery.federate, delivery.times, alternative, reader.message());
+            call();
          }
 
          void report(mrti_buffer* failure, std::string const& text) noexcept
@@ -120,53 +117,84 @@ namespace microrti
          return std::wstring();
       }
 
-      void* newDelivery(std::int64_t ambassador, FederateAmbassador& federate)
+      namespace
       {
-         return new Delivery(ambassador, federate);
-      }
-
-      // Whatever the federate throws stops here: the RTI is told, and the next callbacks are delivered (12.12.4).
-      void microrti_deliver_callback(void* context, mrti_bytes const* request, std::size_t pieces,
-                                     mrti_bytes timeName, mrti_buffer* failure)
-      {
-         try {
-            int alternative = 0;
-            CallbackFailure thrown;
+         // Whatever the federate throws stops here: the RTI is told, and the next callbacks are delivered (12.12.4).
+         // `callback` sets the number of the callback as soon as it knows it.
+         template <class Callback>
+         void guarded(mrti_buffer* failure, Callback const& callback)
+         {
             try {
-               deliver(*static_cast<Delivery*>(context), Reader(request, pieces),
-                       Octets(timeName.data, timeName.length), alternative);
-               return;
-            } catch (WireError const& error) {
-               // The octets of the RTI, or a time the federate's own library does not decode: no exception of the
-               // federate ambassador, which was not called.
-               thrown.exception = L"RTIinternalError";
-               thrown.text = fromUtf8(error.what());
-               report(failure, error.what());
-            } catch (Exception const& error) {
-               thrown.exception = error.name();
-               thrown.text = error.what();
-               // FederateInternalError is the name the RTI is told anyway.
-               bool const known = thrown.exception == L"FederateInternalError";
-               report(failure, toUtf8(known ? thrown.text : thrown.exception + L": " + thrown.text));
-            } catch (std::exception const& error) {
-               thrown.exception = L"std::exception";
-               thrown.text = fromUtf8(error.what());
-               report(failure, error.what());
+               int alternative = 0;
+               CallbackFailure thrown;
+               try {
+                  callback(alternative);
+                  return;
+               } catch (WireError const& error) {
+                  // The octets of the RTI, or a time the federate's own library does not decode: no exception of the
+                  // federate ambassador, which was not called.
+                  thrown.exception = L"RTIinternalError";
+                  thrown.text = fromUtf8(error.what());
+                  report(failure, error.what());
+               } catch (Exception const& error) {
+                  thrown.exception = error.name();
+                  thrown.text = error.what();
+                  // FederateInternalError is the name the RTI is told anyway.
+                  bool const known = thrown.exception == L"FederateInternalError";
+                  report(failure, toUtf8(known ? thrown.text : thrown.exception + L": " + thrown.text));
+               } catch (std::exception const& error) {
+                  thrown.exception = L"std::exception";
+                  thrown.text = fromUtf8(error.what());
+                  report(failure, error.what());
+               } catch (...) {
+                  report(failure, "the federate ambassador threw something that is no exception class");
+               }
+               thrown.callback = nameOfCallback(alternative);
+               tellCallbackFailure(thrown);
             } catch (...) {
-               report(failure, "the federate ambassador threw something that is no exception class");
+               // Making the text failed as well.
+               static std::uint8_t const text[] = "the federate ambassador threw an exception";
+               mrti_buffer_set(failure, mrti_bytes{text, sizeof text - 1});
             }
-            thrown.callback = nameOfCallback(alternative);
-            tellCallbackFailure(thrown);
-         } catch (...) {
-            // Making the text failed as well.
-            static std::uint8_t const text[] = "the federate ambassador threw an exception";
-            mrti_buffer_set(failure, mrti_bytes{text, sizeof text - 1});
          }
       }
 
-      void microrti_release_delivery(void* context)
+      extern "C" {
+         static void microrti_deliver_callback(void* context, mrti_bytes const* request, std::size_t pieces,
+                                               mrti_bytes timeName, mrti_buffer* failure)
+         {
+            guarded(failure, [&](int& alternative) {
+               Delivery& delivery = *static_cast<Delivery*>(context);
+               Reader reader(request, pieces);
+               alternative = reader.next();
+               if (alternative == 0) {
+                  throw WireError("a callback request without a callback");
+               }
+               deliver(delivery, timeName,
+                       [&] { dispatch(delivery.federate, delivery.times, alternative, reader.message()); });
+            });
+         }
+
+         static void microrti_receive_callback(void* context, mrti_received const* received, mrti_bytes timeName,
+                                               mrti_buffer* failure)
+         {
+            guarded(failure, [&](int& alternative) {
+               Delivery& delivery = *static_cast<Delivery*>(context);
+               alternative = received->callback;
+               deliver(delivery, timeName, [&] { dispatch(delivery.federate, *received); });
+            });
+         }
+
+         static void microrti_release_delivery(void* context)
+         {
+            delete static_cast<Delivery*>(context);
+         }
+      }
+
+      mrti_receiver newReceiver(std::int64_t ambassador, FederateAmbassador& federate)
       {
-         delete static_cast<Delivery*>(context);
+         return mrti_receiver{&microrti_deliver_callback, &microrti_receive_callback, &microrti_release_delivery,
+                              new Delivery(ambassador, federate)};
       }
    }
 }

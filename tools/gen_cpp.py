@@ -311,6 +311,11 @@ INVALID_ENUM = {
     "OrderType": "InvalidOrderType", "ServiceGroup": "InvalidServiceGroup", "ResignAction": "InvalidResignAction",
 }  # fmt: skip
 
+# The services and the callbacks that carry values, the ones a federate uses most, cross the interface of the core
+# without a message (see mrti_send and mrti_receive in native/include/microrti_core.h).
+SENT_WITHOUT_MESSAGE = {"SendInteractionRequest"}
+RECEIVED_WITHOUT_MESSAGE = {"ReceiveInteraction"}
+
 # Parameters of callbacks whose field has another name.
 CALLBACK_ALIASES = {"InformAttributeOwnership": {"owner": "federate"}}
 
@@ -436,6 +441,24 @@ def raised_list(throws):
     return ["ExceptionId::" + name for name in throws]
 
 
+def sending(method, inputs, request, numbers):
+    """The statements that give the values of a service to the core where they are, and the call that sends them."""
+    parts, number = {}, numbers["CallRequest"][request]
+    for parameter in inputs.values():
+        kind = parameter.kind
+        role = ("values" if kind in HANDLE_MAPS else "tag" if kind == "VariableLengthData"
+                else "subject" if kind in HANDLES else None)  # fmt: skip
+        if role is None or role in parts:
+            fail("%s: no place for %s among what mrti_send takes" % (method.signature(), parameter.name))
+        parts[role] = parameter.name
+    if set(parts) != {"subject", "values", "tag"}:
+        fail("%s lacks what mrti_send takes" % method.signature())
+    out = ["LentValues const values(%s);" % parts["values"]]
+    out.append("mrti_message const message = values.with(octetsOf(%s), octetsOf(%s));" % (parts["subject"], parts["tag"]))
+    response = request[: -len("Request")] + "Response"
+    return out, "send(%d, message, %d, raised)" % (number, numbers["CallResponse"][response])
+
+
 def exchange(method, variant, messages, numbers, indent):
     """The statements of one variant of a service: what is prepared, the request, the exchange, the result."""
     fields = messages[variant.request]
@@ -461,6 +484,11 @@ def exchange(method, variant, messages, numbers, indent):
         fail("%s: parameters without a field in %s: %s" % (method.signature(), variant.request, ", ".join(sorted(unused))))
 
     out = []
+    if variant.request in SENT_WITHOUT_MESSAGE:
+        if prepare or enums:
+            fail("%s cannot be sent without a message" % method.signature())
+        out, call = sending(method, inputs, variant.request, numbers)
+        return [indent + line for line in out + outcome(method, response, messages, call)]
     if prepare:
         # Without a connection no file is read: Not Connected comes first. Of a MIM and a FOM module that both
         # cannot be read, the MIM is reported (4.5.5): it is read first.
@@ -479,6 +507,12 @@ def exchange(method, variant, messages, numbers, indent):
     if method.name == "setRangeBounds":
         # Bounds that do not fit the protocol are sent as others that every RTI refuses; see writeRangeBounds.
         call = "exchangeRangeBounds(request, %d, raised, rangeBounds)" % numbers["CallResponse"][response]
+    return [indent + line for line in out + outcome(method, response, messages, call)]
+
+
+def outcome(method, response, messages, call):
+    """The statements that make the exchange and return its result."""
+    out, output = [], RESULT_PARAMETERS.get(method.name)
     result_fields = messages[response]
     if method.returns == "void" and not output:
         if result_fields:
@@ -502,7 +536,7 @@ def exchange(method, variant, messages, numbers, indent):
                 fail("no rule for the result of %s" % method.signature())
         else:
             out.append("return response.read([](Reader r) { return %s; });" % result_reader(method.returns, proto_type))
-    return [indent + line for line in out]
+    return out
 
 
 def head(method, indent, owner="", ending=""):
@@ -641,11 +675,29 @@ def callback_field(parameter, proto_type, repeated):
     fail("no rule to read the callback field type %s as the C++ type %s (%s)" % (proto_type, kind, name))
 
 
+def received_part(parameter):
+    """Returns (the statements that make an argument from `received` and its `message`, the argument)."""
+    kind, name = parameter.kind, parameter.name
+    if kind in HANDLE_MAPS:
+        return ["auto const %s = valuesOf<%s>(message);" % (name, kind)], name
+    if kind == "VariableLengthData":
+        return ["VariableLengthData %s;" % name, "receive(%s, Octets(message.tag));" % name], name
+    place = {
+        "objectInstance": "message.subject", "interactionClass": "message.subject",
+        "transportationType": "received.transportation", "producingFederate": "received.producer",
+    }.get(name)  # fmt: skip
+    if kind in HANDLES and place:
+        return ["auto const %s = handleAt<%s>(%s);" % (name, kind, place)], name
+    if kind == "RegionHandleSet" and parameter.mode == "optional":
+        return [], "nullptr"
+    fail("no place for %s among what mrti_receive gives" % name)
+
+
 def generate_callbacks(messages, oneofs, methods, clauses):
     by_name = {}
     for method in methods:
         by_name.setdefault(method.name, []).append(method)
-    used, branches, names = {}, [], []
+    used, branches, names, received = {}, [], [], []
     i9, i12, i15, i18 = " " * 12, " " * 15, " " * 18, " " * 21
     for message, _, number in oneofs["CallbackRequest"]:
         fields = messages[message]
@@ -675,6 +727,12 @@ def generate_callbacks(messages, oneofs, methods, clauses):
             reads.append((field_number, statement))
             arguments.append(argument)
         names += [i9 + "case %d:" % number, i12 + 'return L"%s";' % method.name]
+        if message in RECEIVED_WITHOUT_MESSAGE:
+            parts = [received_part(parameter) for parameter in method.parameters]
+            received.append(i9 + "case %d: { // %s (%s)" % (number, message, clause))
+            received += [i12 + line for statements, _ in parts for line in statements]
+            received += wrap(i12 + "receiver.%s(" % method.name, [argument for _, argument in parts], i12 + "   ", ");")
+            received += [i12 + "break;", i9 + "}"]
         branches.append(i9 + "case %d: { // %s (%s)" % (number, message, clause))
         branches += [i12 + line for line in declarations]
         if reads:
@@ -734,6 +792,18 @@ def generate_callbacks(messages, oneofs, methods, clauses):
     lines += [
         "            default:",
         '               throw WireError("unknown callback " + std::to_string(alternative));',
+        "         }",
+        "      }",
+        "",
+        "      void dispatch(FederateAmbassador& receiver, mrti_received const& received)",
+        "      {",
+        "         mrti_message const& message = received.message;",
+        "         switch (received.callback) {",
+    ]
+    lines += received
+    lines += [
+        "            default:",
+        '               throw WireError("the callback " + std::to_string(received.callback) + " carries no values");',
         "         }",
         "      }",
         "",

@@ -143,6 +143,10 @@ namespace microrti
          // the list, any other as RTIinternalError.
          Response exchange(Writer const& request, int field, RaisedList raised) const;
 
+         // The same for a service that sends values, by the number of its request: the core takes them where they
+         // are. The response is empty when it would only say that the RTI has done it.
+         Response send(int service, mrti_message const& message, int field, RaisedList raised) const;
+
          // The exchange of Set Range Bounds, whose request may stand for bounds the protocol cannot carry (see
          // writeRangeBounds): InvalidRangeBound then names the bounds of the federate.
          void exchangeRangeBounds(Writer const& request, int field, RaisedList raised,
