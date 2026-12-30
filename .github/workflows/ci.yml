@@ -17,7 +17,7 @@ env:
   CARGO_INCREMENTAL: "0"
   # The release of MicroRTI whose `microrti` server the network tests run against. The archives of the server and
   # their SHA-256 in the matrices below are the ones of that release.
-  MICRORTI_REF: v0.8.3
+  MICRORTI_REF: v0.8.4
 
 jobs:
   checks:
@@ -82,45 +82,45 @@ jobs:
             runner: ubuntu-24.04
             options: -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc
             server: microrti-x86_64-unknown-linux-gnu.tar.gz
-            sha256: cb151f11ab28f187b1459fd6624371be0f8e1d8c77a9029babd32b38012f78f1
+            sha256: 618fb8ccbcc9d703e142054e61bf089d9be17faa16afbc25b3334e2ef33e1b36
           - name: linux-x86_64-clang
             runner: ubuntu-24.04
             options: -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
             server: microrti-x86_64-unknown-linux-gnu.tar.gz
-            sha256: cb151f11ab28f187b1459fd6624371be0f8e1d8c77a9029babd32b38012f78f1
+            sha256: 618fb8ccbcc9d703e142054e61bf089d9be17faa16afbc25b3334e2ef33e1b36
           - name: linux-x86_64-static
             runner: ubuntu-24.04
             options: -DBUILD_SHARED_LIBS=OFF
             server: microrti-x86_64-unknown-linux-gnu.tar.gz
-            sha256: cb151f11ab28f187b1459fd6624371be0f8e1d8c77a9029babd32b38012f78f1
+            sha256: 618fb8ccbcc9d703e142054e61bf089d9be17faa16afbc25b3334e2ef33e1b36
           - name: linux-aarch64-gcc
             runner: ubuntu-24.04-arm
             server: microrti-aarch64-unknown-linux-gnu.tar.gz
-            sha256: a2a6687f046c42cd0408e6a48474a853fafbf9886b75faaeead1ea2f3d2655d5
+            sha256: d5e86c7ac1113021dad6e331af6e0c658955ed3fd5d6ff19eaff363f5f0c32da
           - name: macos-aarch64
             core: true
             runner: macos-15
             server: microrti-aarch64-apple-darwin.tar.gz
-            sha256: 8f54f4c54ad99b1410d6651d25d5c2ae7ec430bd6dd6fb47dd40f21d4977fd8b
+            sha256: c101f99097cb03f02019b4a118236b9191b315d2198839f80144fa46b0d04c67
           - name: macos-x86_64
             runner: macos-15-intel
             server: microrti-x86_64-apple-darwin.tar.gz
-            sha256: 6c42cd04ebfcee6a8ecc4c199cec7058987f1817fa7e4ec6356129dae5ff2e4e
+            sha256: ae6729df008a7025ab04b15332bddd1e6b428e5ade91a7ab3fc17830e71dcc07
           - name: windows-x86_64
             core: true
             runner: windows-2025
             server: microrti-x86_64-pc-windows-msvc.zip
-            sha256: 6cd33e0170a71ffc21917608aeeef73bac09220c55f918b448225c4b30dd5425
+            sha256: 6d4995f71a107f6fa0fe5c46c16ba04e8e442924b8a03c5019b6433525f75408
           # A DLL of a federate that holds the static libraries is unloaded in a way of its own.
           - name: windows-x86_64-static
             runner: windows-2025
             options: -DBUILD_SHARED_LIBS=OFF
             server: microrti-x86_64-pc-windows-msvc.zip
-            sha256: 6cd33e0170a71ffc21917608aeeef73bac09220c55f918b448225c4b30dd5425
+            sha256: 6d4995f71a107f6fa0fe5c46c16ba04e8e442924b8a03c5019b6433525f75408
           - name: windows-aarch64
             runner: windows-11-arm
             server: microrti-aarch64-pc-windows-msvc.zip
-            sha256: c3be3131b7dcd6c254c57c23ee80e233d67687cb2ca829bae7478d74830aa269
+            sha256: 288780efa26e7c41b3405de00a08d540ea03cc2fd9dd7d469c1c23c8e38a2c3d
     defaults:
       run:
         shell: bash
@@ -194,11 +194,11 @@ jobs:
           - name: linux-musl-x86_64
             runner: ubuntu-24.04
             server: microrti-x86_64-unknown-linux-musl.tar.gz
-            sha256: 05affe74f0f60a07c5f7b0b6c3263226a577fb738fd5c570b1698e9434cb557f
+            sha256: 3de8e5fa2db82fcb80a924373d9487d762f7b281acdf985c125007cad0c5ba33
           - name: linux-musl-aarch64
             runner: ubuntu-24.04-arm
             server: microrti-aarch64-unknown-linux-musl.tar.gz
-            sha256: 83609d0e1cd7f25d45ac76657bfefb1a894baee0a6087db4f0b2744c4279236b
+            sha256: c700f52890aa2f854d0f864e14316d0345b48e73d18bc1a53847683fa6ee2100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch the MicroRTI server of the release
@@ -263,7 +263,7 @@ jobs:
       - name: Fetch the MicroRTI server of the release
         run: |
           .github/fetch-server.sh microrti-x86_64-unknown-linux-gnu.tar.gz \
-            cb151f11ab28f187b1459fd6624371be0f8e1d8c77a9029babd32b38012f78f1
+            618fb8ccbcc9d703e142054e61bf089d9be17faa16afbc25b3334e2ef33e1b36
       - name: Build the core with the thread sanitizer
         if: matrix.nightly
         working-directory: native

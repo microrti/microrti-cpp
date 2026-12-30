@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-30
+
+### Changed
+
+- On top of the Rust crates 0.8.4 of MicroRTI (they were 0.8.3). A federate needs no change.
+
 ### Fixed
 
 - On Windows, a program that unloaded the library, or a DLL that holds it, ended with an access violation: `exit`
@@ -17,7 +23,8 @@ All notable changes to this project are documented in this file. The format is b
   `microrti::EmbeddedRti`, in a static object. It returns, the RTI is told at once that the federate leaves, and a
   callback in progress is waited for. The README tells under "Limits" what is still not covered.
 - On Windows, to unload a DLL that holds the static libraries and a C runtime library of its own (`/MT`) ended the
-  connections of all the other DLLs and of the program, and no RTI ambassador could connect any more.
+  connections of all the other DLLs and of the program to RTIs of the network, and no RTI ambassador could connect to
+  one any more.
 - On Windows, a program that holds the static libraries and loads a DLL that holds them too could not resign in the
   destructor of a static object any more: the connections of the process ended before that.
 - On Windows, a thread with a connected RTI ambassador in a `thread_local` object could wait for ever at its end: when

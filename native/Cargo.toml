@@ -18,8 +18,8 @@ crate-type = ["staticlib", "cdylib"]
 dunce = "1.0.5"
 # `test-util` gives the scripted link `MockLink`, which the tests of the C++ side drive through the
 # functions `mrti_mock_*`.
-microrti-client = { version = "0.8.3", features = ["fedpro", "embedded", "test-util"] }
-microrti-proto = "0.8.3"
+microrti-client = { version = "0.8.4", features = ["fedpro", "embedded", "test-util"] }
+microrti-proto = "0.8.4"
 # The version `microrti-proto` generates its messages for.
 prost = "0.14"
 # What the client runs on: only its data of each thread matters here (see `src/ending.rs`).
