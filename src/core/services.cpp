@@ -732,13 +732,9 @@ namespace microrti
          static ExceptionId const raised[] = {ExceptionId::AttributeNotOwned, ExceptionId::AttributeNotDefined,
             ExceptionId::ObjectInstanceNotKnown, ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress,
             ExceptionId::FederateNotExecutionMember, ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(62);
-         writeHandle(request, 1, objectInstance);
-         writeHandleValueMap(request, 2, attributeValues);
-         request.lentOctets(3, octetsOf(userSuppliedTag));
-         request.end(message);
-         exchange(request, 63, raised);
+         LentValues const values(attributeValues);
+         mrti_message const message = values.with(octetsOf(objectInstance), octetsOf(userSuppliedTag));
+         send(62, message, 63, raised);
       }
 
       // Update Attribute Values service (6.10); wire message UpdateAttributeValuesWithTimeRequest.

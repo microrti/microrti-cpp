@@ -8,23 +8,26 @@ use microrti_client::proto::call_request::CallRequest as Service;
 use microrti_client::proto::call_response::CallResponse as Answer;
 use microrti_client::proto::callback_request::CallbackRequest as Callback;
 use microrti_client::proto::{
-    CallRequest, CallResponse, CallbackRequest, InteractionClassHandle, ParameterHandle,
-    ParameterHandleValue, ParameterHandleValueMap, SendInteractionRequest,
+    AttributeHandle, AttributeHandleValue, AttributeHandleValueMap, CallRequest, CallResponse,
+    CallbackRequest, InteractionClassHandle, ObjectInstanceHandle, ParameterHandle, ParameterHandleValue,
+    ParameterHandleValueMap, SendInteractionRequest, UpdateAttributeValuesRequest,
 };
 use microrti_client::{RtiError, RtiResult};
 use prost::bytes::Bytes;
 
 use crate::pieces::LENT_FROM;
 
-/// The number of an alternative of `CallRequest`.
+// The numbers of alternatives of `CallRequest`.
+const UPDATE_ATTRIBUTE_VALUES: i32 = 62;
 const SEND_INTERACTION: i32 = 64;
 
-/// The number of an alternative of `CallbackRequest`.
+// The numbers of alternatives of `CallbackRequest`.
+const REFLECT_ATTRIBUTE_VALUES: i32 = 31;
 const RECEIVE_INTERACTION: i32 = 33;
 
 /// What a service sends. The values are pairs of a handle and its value.
 pub struct Sent<'a, V> {
-    /// The interaction class.
+    /// The object instance or the interaction class.
     pub subject: &'a [u8],
     pub values: V,
     pub tag: &'a [u8],
@@ -55,6 +58,17 @@ impl Copies {
         }
     }
 
+    fn attributes<'a>(
+        &mut self,
+        values: impl Iterator<Item = (&'a [u8], &'a [u8])>,
+    ) -> AttributeHandleValueMap {
+        let pair = |(handle, value)| AttributeHandleValue {
+            attribute_handle: Some(AttributeHandle { data: self.next(handle) }),
+            value: self.next(value),
+        };
+        AttributeHandleValueMap { attribute_handle_value: values.map(pair).collect() }
+    }
+
     fn parameters<'a>(
         &mut self,
         values: impl Iterator<Item = (&'a [u8], &'a [u8])>,
@@ -76,6 +90,11 @@ where
     let mut copies = Copies::of([sent.subject].into_iter().chain(values).chain([sent.tag]));
     // The fields take their octets in the order of `Copies::of`.
     let request = match service {
+        UPDATE_ATTRIBUTE_VALUES => Service::UpdateAttributeValuesRequest(UpdateAttributeValuesRequest {
+            object_instance: Some(ObjectInstanceHandle { data: copies.next(sent.subject) }),
+            attribute_values: Some(copies.attributes(sent.values)),
+            user_supplied_tag: copies.next(sent.tag),
+        }),
         SEND_INTERACTION => Service::SendInteractionRequest(SendInteractionRequest {
             interaction_class: Some(InteractionClassHandle { data: copies.next(sent.subject) }),
             parameter_values: Some(copies.parameters(sent.values)),
@@ -88,14 +107,18 @@ where
 
 /// Whether the answer to one of these services says no more than that the RTI has done it.
 pub fn is_done(service: i32, answer: &CallResponse) -> bool {
-    matches!((service, &answer.call_response), (SEND_INTERACTION, Some(Answer::SendInteractionResponse(_))))
+    matches!(
+        (service, &answer.call_response),
+        (UPDATE_ATTRIBUTE_VALUES, Some(Answer::UpdateAttributeValuesResponse(_)))
+            | (SEND_INTERACTION, Some(Answer::SendInteractionResponse(_)))
+    )
 }
 
 /// A callback that carries values, read where it is. A handle that is absent is `None`.
 pub struct Received<'a> {
     /// The number of the callback.
     pub callback: i32,
-    /// The interaction class.
+    /// The object instance or the interaction class.
     pub subject: Option<&'a [u8]>,
     pub values: Values<'a>,
     pub tag: &'a [u8],
@@ -105,12 +128,14 @@ pub struct Received<'a> {
 
 /// The pairs of a handle and its value.
 pub enum Values<'a> {
+    Attributes(&'a [AttributeHandleValue]),
     Parameters(&'a [ParameterHandleValue]),
 }
 
 impl<'a> Values<'a> {
     pub fn len(&self) -> usize {
         match self {
+            Values::Attributes(values) => values.len(),
             Values::Parameters(values) => values.len(),
         }
     }
@@ -118,6 +143,9 @@ impl<'a> Values<'a> {
     /// Calls `with` with each pair in turn.
     pub fn for_each(&self, mut with: impl FnMut(Option<&'a [u8]>, &'a [u8])) {
         match self {
+            Values::Attributes(values) => values
+                .iter()
+                .for_each(|pair| with(pair.attribute_handle.as_ref().map(|it| &it.data[..]), &pair.value)),
             Values::Parameters(values) => values
                 .iter()
                 .for_each(|pair| with(pair.parameter_handle.as_ref().map(|it| &it.data[..]), &pair.value)),
@@ -129,7 +157,17 @@ impl<'a> Received<'a> {
     /// The callback, if it is one of these.
     pub fn of(request: &'a CallbackRequest) -> Option<Self> {
         match request.callback_request.as_ref()? {
-            // What it carries besides is for the path of the messages.
+            // What they carry besides is for the path of the messages.
+            Callback::ReflectAttributeValues(it) if it.optional_sent_regions.is_none() => Some(Received {
+                callback: REFLECT_ATTRIBUTE_VALUES,
+                subject: it.object_instance.as_ref().map(|handle| &handle.data[..]),
+                values: Values::Attributes(
+                    it.attribute_values.as_ref().map_or(&[], |map| &map.attribute_handle_value),
+                ),
+                tag: &it.user_supplied_tag,
+                transportation: it.transportation_type.as_ref().map(|handle| &handle.data[..]),
+                producer: it.producing_federate.as_ref().map(|handle| &handle.data[..]),
+            }),
             Callback::ReceiveInteraction(it) if it.optional_sent_regions.is_none() => Some(Received {
                 callback: RECEIVE_INTERACTION,
                 subject: it.interaction_class.as_ref().map(|handle| &handle.data[..]),
@@ -152,6 +190,7 @@ mod tests {
     use super::*;
 
     const LARGE: usize = LENT_FROM;
+    const SERVICES: [i32; 2] = [UPDATE_ATTRIBUTE_VALUES, SEND_INTERACTION];
 
     fn sent<'a>(
         subject: &'a [u8],
@@ -176,15 +215,21 @@ mod tests {
 
     #[test]
     fn the_numbers_are_those_of_the_messages() {
-        assert_eq!(number(&request(SEND_INTERACTION, sent(b"c", &[], b"")).unwrap()), SEND_INTERACTION);
-        let callback = Callback::ReceiveInteraction(Default::default());
-        let message = CallbackRequest { callback_request: Some(callback) };
-        assert_eq!(Received::of(&message).unwrap().callback, number(&message));
+        for service in SERVICES {
+            assert_eq!(number(&request(service, sent(b"c", &[], b"")).unwrap()), service);
+        }
+        for callback in [
+            Callback::ReflectAttributeValues(Default::default()),
+            Callback::ReceiveInteraction(Default::default()),
+        ] {
+            let message = CallbackRequest { callback_request: Some(callback) };
+            assert_eq!(Received::of(&message).unwrap().callback, number(&message));
+        }
     }
 
     #[test]
     fn a_service_without_values_is_refused() {
-        for service in [0, 1, SEND_INTERACTION - 1, SEND_INTERACTION + 1, -1] {
+        for service in (-1..200).filter(|service| !SERVICES.contains(service)) {
             assert!(request(service, sent(b"c", &[], b"")).is_err(), "{service}");
         }
     }

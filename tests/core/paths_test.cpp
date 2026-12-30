@@ -27,8 +27,8 @@ using namespace microrti::internal;
 namespace
 {
    // The alternatives of CallRequest and of CallbackRequest that need no message.
-   std::vector<std::string> const SENT = {"SendInteractionRequest"};
-   std::vector<std::string> const RECEIVED = {"ReceiveInteraction"};
+   std::vector<std::string> const SENT = {"SendInteractionRequest", "UpdateAttributeValuesRequest"};
+   std::vector<std::string> const RECEIVED = {"ReceiveInteraction", "ReflectAttributeValues"};
 
    // ---- Callbacks ----
 
@@ -213,13 +213,22 @@ TEST_CASE("a callback that carries no values is refused without a message")
 
 namespace
 {
-   // What a service is given.
+   // What a service is given. An update gets the same values, as those of attributes with the same handles.
    struct Arguments
    {
       std::string subject = "subject";
       ParameterHandleValueMap values;
       std::string tag = "tag";
    };
+
+   AttributeHandleValueMap ofAttributes(ParameterHandleValueMap const& values)
+   {
+      AttributeHandleValueMap same;
+      for (auto const& value : values) {
+         same[makeHandle<AttributeHandle>(octetsOf(value.first))] = value.second;
+      }
+      return same;
+   }
 
    // What came of a service: the outcome and the failure, the response, and the request the RTI got.
    struct Came
@@ -254,7 +263,11 @@ namespace
 
    Came withoutAMessage(Mock& mock, std::string const& request, Arguments const& given)
    {
-      LentValues const values(given.values);
+      bool const update = request.compare(0, 6, "Update") == 0;
+      AttributeHandleValueMap const attributes = update ? ofAttributes(given.values) : AttributeHandleValueMap();
+      LentValues const ofUpdate(attributes);
+      LentValues const ofInteraction(given.values);
+      LentValues const& values = update ? ofUpdate : ofInteraction;
       mrti_message const message = values.with(Octets(given.subject), Octets(given.tag));
       CoreBuffer response;
       CoreBuffer failure;
@@ -266,11 +279,14 @@ namespace
 
    Came asAMessage(Mock& mock, std::string const& request, Arguments const& given)
    {
+      AttributeHandleValueMap const attributes = ofAttributes(given.values);
       Writer writer;
       std::size_t const message = writer.begin(numberOfRequest(request));
       for (Field const& field : Schema::get().message(request).fields) {
          if (field.type == "ParameterHandleValueMap") {
             writeHandleValueMap(writer, field.number, given.values);
+         } else if (field.type == "AttributeHandleValueMap") {
+            writeHandleValueMap(writer, field.number, attributes);
          } else if (field.type == "bytes") {
             writer.lentOctets(field.number, Octets(given.tag));
          } else {

@@ -313,8 +313,8 @@ INVALID_ENUM = {
 
 # The services and the callbacks that carry values, the ones a federate uses most, cross the interface of the core
 # without a message (see mrti_send and mrti_receive in native/include/microrti_core.h).
-SENT_WITHOUT_MESSAGE = {"SendInteractionRequest"}
-RECEIVED_WITHOUT_MESSAGE = {"ReceiveInteraction"}
+SENT_WITHOUT_MESSAGE = {"SendInteractionRequest", "UpdateAttributeValuesRequest"}
+RECEIVED_WITHOUT_MESSAGE = {"ReceiveInteraction", "ReflectAttributeValues"}
 
 # Parameters of callbacks whose field has another name.
 CALLBACK_ALIASES = {"InformAttributeOwnership": {"owner": "federate"}}

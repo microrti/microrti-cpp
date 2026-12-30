@@ -1265,6 +1265,17 @@ namespace microrti
       {
          mrti_message const& message = received.message;
          switch (received.callback) {
+            case 31: { // ReflectAttributeValues (6.11)
+               auto const objectInstance = handleAt<ObjectInstanceHandle>(message.subject);
+               auto const attributeValues = valuesOf<AttributeHandleValueMap>(message);
+               VariableLengthData userSuppliedTag;
+               receive(userSuppliedTag, Octets(message.tag));
+               auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
+               auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               receiver.reflectAttributeValues(objectInstance, attributeValues, userSuppliedTag, transportationType,
+                  producingFederate, nullptr);
+               break;
+            }
             case 33: { // ReceiveInteraction (6.13)
                auto const interactionClass = handleAt<InteractionClassHandle>(message.subject);
                auto const parameterValues = valuesOf<ParameterHandleValueMap>(message);
