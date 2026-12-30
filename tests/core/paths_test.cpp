@@ -43,6 +43,26 @@ namespace
                                               "ReceiveInteraction", "ReceiveInteractionWithTime",
                                               "TimeAdvanceGrant"};
 
+   // Where two texts part, for a test to print: they may have megabytes, and any octet.
+   std::string difference(std::string const& one, std::string const& other)
+   {
+      if (one == other) {
+         return std::string();
+      }
+      std::size_t const shorter = std::min(one.size(), other.size());
+      std::size_t place = 0;
+      while (place < shorter && one[place] == other[place]) {
+         ++place;
+      }
+      auto const around = [&](std::string const& text) {
+         std::string part = text.substr(place < 100 ? 0 : place - 100, 300);
+         std::replace_if(
+            part.begin(), part.end(), [](char c) { return c != '\n' && (c < ' ' || c > '~'); }, '.');
+         return part;
+      };
+      return "at " + std::to_string(place) + ":\n" + around(one) + "\n---- and ----\n" + around(other);
+   }
+
    // ---- Callbacks ----
 
    int withoutMessage = 0;
@@ -170,7 +190,7 @@ TEST_CASE("a callback is the same on both paths")
    Side messages(true);
    auto const same = [&](std::string const& type, std::string const& content) {
       std::string const seen = direct.sees(type, content);
-      CHECK(seen == messages.sees(type, content));
+      CHECK(difference(seen, messages.sees(type, content)) == "");
       return seen;
    };
    for (std::string const& type : RECEIVED) {
@@ -221,7 +241,7 @@ TEST_CASE("what a callback throws is told in the same way on both paths")
          withoutMessage = 0;
          std::string const seen = direct.sees(type, content);
          CHECK(withoutMessage == 1);
-         CHECK(seen == messages.sees(type, content));
+         CHECK(difference(seen, messages.sees(type, content)) == "");
          CHECK(seen.find("answered: FederateInternalError: ") != std::string::npos);
       }
       direct.recorder.during = nullptr;
@@ -353,13 +373,13 @@ namespace
    void checkSame(std::string const& request, Came const& direct, Came const& message)
    {
       CHECK(direct.outcome == message.outcome);
-      CHECK(direct.failure == message.failure);
-      CHECK(direct.request == message.request);
+      CHECK(difference(direct.failure, message.failure) == "");
+      CHECK(difference(direct.request, message.request) == "");
       if (direct.answered || !message.answered) {
-         CHECK(direct.response == message.response);
+         CHECK(difference(direct.response, message.response) == "");
          CHECK(direct.answered == message.answered);
       } else {
-         CHECK(message.response == onTheWire(numberOfRequest(request) + 1, std::string()));
+         CHECK(difference(message.response, onTheWire(numberOfRequest(request) + 1, std::string())) == "");
       }
    }
 
@@ -724,7 +744,7 @@ TEST_CASE("a federation goes the same way on both paths, whatever its state")
       Step const& step = direct.steps[i];
       CAPTURE(step.what);
       CHECK(step.what == messages.steps[i].what);
-      CHECK(step.callbacks == messages.steps[i].callbacks);
+      CHECK(difference(step.callbacks, messages.steps[i].callbacks) == "");
       received += step.callbacks + "\n";
       if (!step.request.empty()) {
          Came const& came = messages.steps[i].came;
