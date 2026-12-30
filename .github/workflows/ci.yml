@@ -16,7 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # The release of MicroRTI whose `microrti` server the network tests run against. The archives of the server and
-  # their SHA-256 in the matrix below are the ones of that release.
+  # their SHA-256 in the matrices below are the ones of that release.
   MICRORTI_REF: v0.8.3
 
 jobs:
@@ -173,6 +173,43 @@ jobs:
           name: logs-${{ matrix.name }}
           path: build/Testing/Temporary/*.log
           if-no-files-found: ignore
+
+  # The C library of Alpine Linux ends threads and processes in its own way: the tests with a server run there too.
+  # The compilers and the Rust are those of the system.
+  musl:
+    name: tests ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-musl-x86_64
+            runner: ubuntu-24.04
+            server: microrti-x86_64-unknown-linux-musl.tar.gz
+            sha256: 05affe74f0f60a07c5f7b0b6c3263226a577fb738fd5c570b1698e9434cb557f
+          - name: linux-musl-aarch64
+            runner: ubuntu-24.04-arm
+            server: microrti-aarch64-unknown-linux-musl.tar.gz
+            sha256: 83609d0e1cd7f25d45ac76657bfefb1a894baee0a6087db4f0b2744c4279236b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the MicroRTI server of the release
+        env:
+          SERVER: ${{ matrix.server }}
+          SHA256: ${{ matrix.sha256 }}
+        run: .github/fetch-server.sh "$SERVER" "$SHA256"
+      - name: Build and test in Alpine Linux
+        run: |
+          docker run --rm --volume "$PWD:/io" --workdir /io --env MICRORTI_BIN=/io/.rti/microrti \
+            --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL alpine:3.25 sh -euxc '
+            apk add --no-cache --quiet cargo clang cmake g++ make python3
+            (cd native && cargo test --locked)
+            cmake -S . -B build -DMICRORTI_WERROR=ON -DMICRORTI_REQUIRE_CLANG=ON
+            cmake --build build --parallel 4
+            .github/run-tests.sh build --parallel 4
+          '
 
   # The memory and the threads of the C++ layer, with the tests of every part. The federate of tests/package too.
   sanitizers:
