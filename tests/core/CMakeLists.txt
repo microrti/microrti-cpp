@@ -158,7 +158,9 @@ if (WIN32)
    target_compile_definitions(core_unload_program PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
    set(cases unused:own:immediate runtimes:network:immediate own-runtime:network:immediate)
    foreach (rti embedded network own)
-      list(APPEND cases callback:${rti}:immediate closing:${rti}:immediate disconnecting:${rti}:immediate)
+      list(APPEND cases
+         callback:${rti}:immediate receiving:${rti}:immediate
+         closing:${rti}:immediate disconnecting:${rti}:immediate)
       foreach (model immediate evoked)
          list(APPEND cases connected:${rti}:${model} closed:${rti}:${model} early:${rti}:${model})
          if (NOT rti STREQUAL "own")

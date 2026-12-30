@@ -68,6 +68,13 @@ namespace
          require(find<decltype(&unloadBusy)>("unloadBusy")(300, &over), "no callback comes");
       }
 
+      // The same with an interaction.
+      void receiving(std::string const& address, char const* federation, std::atomic<int>& over) const
+      {
+         auto const function = find<decltype(&unloadReceiving)>("unloadReceiving");
+         require(function(address.c_str(), federation, 300, &over), "no interaction comes");
+      }
+
       void left(std::string const& address, char const* federation) const
       {
          auto const function = find<decltype(&unloadLeft)>("unloadLeft");
@@ -204,11 +211,14 @@ namespace
             if (scenario == "closed") {
                require(library.find<decltype(&unloadClose)>("unloadClose")(), "the connection cannot be closed");
             }
-            if (scenario == "callback") {
+            bool const busy = scenario == "callback" || scenario == "receiving";
+            if (scenario == "receiving") {
+               library.receiving(address, "One", over);
+            } else if (busy) {
                library.busy(over);
             }
             library.unload();
-            require(over == (scenario == "callback" ? 1 : 0), "the callback in progress was not waited for");
+            require(over == (busy ? 1 : 0), "the callback in progress was not waited for");
             if (address != "own") {
                Library again(path);
                again.left(address, "One");

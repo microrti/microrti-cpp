@@ -33,6 +33,9 @@ extern "C" UNLOAD_LIBRARY_API void unloadAtEnd(void (*action)());
 extern "C" UNLOAD_LIBRARY_API bool unloadServed();
 // Returns with a callback in progress, which takes that long and is counted at its end; the immediate model.
 extern "C" UNLOAD_LIBRARY_API bool unloadBusy(int milliseconds, std::atomic<int>* over);
+// The same with an interaction, which another federate of the DLL sends: its values are lent by the core.
+extern "C" UNLOAD_LIBRARY_API bool unloadReceiving(char const* address, char const* federation, int milliseconds,
+                                                   std::atomic<int>* over);
 // Whether the federate of unloadKeep has left its federation execution, which is destroyed. Waits far less than the
 // ten minutes the server keeps the session of a federate that vanished.
 extern "C" UNLOAD_LIBRARY_API bool unloadLeft(char const* address, char const* federation);

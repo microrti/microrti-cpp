@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -40,6 +41,26 @@ namespace
 
       void reportFederationExecutions(FederationExecutionInformationVector const&) override
       {
+         work();
+      }
+
+      using NullFederateAmbassador::receiveInteraction;
+      void receiveInteraction(InteractionClassHandle const&, ParameterHandleValueMap const& values,
+                              VariableLengthData const&, TransportationTypeHandle const&, FederateHandle const&,
+                              RegionHandleSet const*) override
+      {
+         work();
+         // Still there, however long it took.
+         VariableLengthData const& value = values.begin()->second;
+         if (std::string(static_cast<char const*>(value.data()), value.size()) != "hello") {
+            std::wcerr << L"the interaction lacks its value" << std::endl;
+            std::abort();
+         }
+      }
+
+   private:
+      void work()
+      {
          ++callbacks;
          std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
          if (over != nullptr) {
@@ -69,22 +90,31 @@ namespace
       return RtiConfiguration::createConfiguration().withRtiAddress(wide(address));
    }
 
+   std::unique_ptr<RTIambassador> newAmbassador(std::string const& address)
+   {
+      return address == "own" ? embedded->createRTIambassador() : RTIambassadorFactory().createRTIambassador();
+   }
+
+   void connect(RTIambassador& ambassador, FederateAmbassador& receiver, std::string const& address,
+                CallbackModel model)
+   {
+      if (address == "own") {
+         ambassador.connect(receiver, model);
+      } else {
+         ambassador.connect(receiver, model, at(address));
+      }
+   }
+
    // The ambassador is made the first time.
    void connect(std::string const& address, std::string const& model)
    {
-      CallbackModel const callbacks = model == "evoked" ? HLA_EVOKED : HLA_IMMEDIATE;
-      if (address == "own") {
-         if (rti == nullptr) {
+      if (rti == nullptr) {
+         if (address == "own") {
             embedded.reset(new microrti::EmbeddedRti);
-            rti = embedded->createRTIambassador();
          }
-         rti->connect(federate, callbacks);
-      } else {
-         if (rti == nullptr) {
-            rti = RTIambassadorFactory().createRTIambassador();
-         }
-         rti->connect(federate, callbacks, at(address));
+         rti = newAmbassador(address);
       }
+      connect(*rti, federate, address, model == "evoked" ? HLA_EVOKED : HLA_IMMEDIATE);
    }
 
    std::string setting(char const* name)
@@ -203,6 +233,32 @@ bool unloadBusy(int milliseconds, std::atomic<int>* over)
    federate.milliseconds = milliseconds;
    federate.over = over;
    return unloadServed();
+}
+
+bool unloadReceiving(char const* address, char const* federation, int milliseconds, std::atomic<int>* over)
+{
+   return tried("unloadReceiving", [=] {
+      InteractionClassHandle const hail = rti->getInteractionClassHandle(L"Hail");
+      rti->subscribeInteractionClass(hail);
+      federate.milliseconds = milliseconds;
+      federate.over = over;
+      int const before = federate.callbacks;
+      NullFederateAmbassador nobody;
+      std::unique_ptr<RTIambassador> const sender = newAmbassador(address);
+      connect(*sender, nobody, address, HLA_EVOKED);
+      sender->joinFederationExecution(L"sender", L"type", wide(federation));
+      sender->publishInteractionClass(hail);
+      ParameterHandleValueMap values;
+      values[sender->getParameterHandle(hail, L"Sender")] = VariableLengthData("hello", 5);
+      sender->sendInteraction(hail, values, VariableLengthData());
+      sender->resignFederationExecution(NO_ACTION);
+      sender->disconnect();
+      auto const deadline = soon();
+      while (federate.callbacks == before && std::chrono::steady_clock::now() < deadline) {
+         std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      return federate.callbacks > before;
+   });
 }
 
 bool unloadLeft(char const* address, char const* federation)
