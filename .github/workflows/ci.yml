@@ -111,6 +111,12 @@ jobs:
             runner: windows-2025
             server: microrti-x86_64-pc-windows-msvc.zip
             sha256: 6cd33e0170a71ffc21917608aeeef73bac09220c55f918b448225c4b30dd5425
+          # A DLL of a federate that holds the static libraries is unloaded in a way of its own.
+          - name: windows-x86_64-static
+            runner: windows-2025
+            options: -DBUILD_SHARED_LIBS=OFF
+            server: microrti-x86_64-pc-windows-msvc.zip
+            sha256: 6cd33e0170a71ffc21917608aeeef73bac09220c55f918b448225c4b30dd5425
           - name: windows-aarch64
             runner: windows-11-arm
             server: microrti-aarch64-pc-windows-msvc.zip

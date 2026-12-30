@@ -74,11 +74,30 @@ if (TARGET microrti_core_build)
    add_dependencies(microrti_rti microrti_core_build)
 endif ()
 
+# Windows: puts the DLL of the core in a directory. Looked at by each build, not when the RTI library is linked: a
+# core compiled again leaves its import library as it was, and nothing is linked.
+function(microrti_core_dll_in directory)
+   add_custom_target(microrti_core_dll
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MICRORTI_CORE_PATH}" "${directory}"
+      VERBATIM)
+   if (TARGET microrti_core_build)
+      add_dependencies(microrti_core_dll microrti_core_build)
+   endif ()
+   add_dependencies(microrti_rti microrti_core_dll)
+   add_dependencies(microrti_core_c microrti_core_dll)
+endfunction()
+
 if (NOT BUILD_SHARED_LIBS)
    target_link_libraries(microrti_rti PRIVATE $<INSTALL_INTERFACE:MicroRTI::core>)
    target_link_libraries(microrti_fedtime PUBLIC microrti_rti)
    target_link_libraries(microrti_authorizer PUBLIC microrti_rti)
    target_link_libraries(microrti_rti PUBLIC microrti_fedtime microrti_authorizer)
+   if (WIN32 AND MICRORTI_TOP_LEVEL)
+      # Next to the tests and the examples, whose own directory is the only one where they are sure to find it.
+      get_property(_several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+      microrti_core_dll_in("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}$<$<BOOL:${_several}>:/$<CONFIG>>")
+   endif ()
    return()
 endif ()
 
@@ -86,17 +105,7 @@ if (WIN32)
    # The DLL of the core goes where the one of the RTI library goes: $<TARGET_RUNTIME_DLLS:...> of a federate
    # names it with the three others.
    target_link_libraries(microrti_rti INTERFACE MicroRTI::core)
-   # Looked at by each build, not when the RTI library is linked: a core compiled again leaves its import library
-   # as it was, and nothing is linked.
-   add_custom_target(microrti_core_dll
-      COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:microrti_rti>"
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MICRORTI_CORE_PATH}" "$<TARGET_FILE_DIR:microrti_rti>"
-      VERBATIM)
-   if (TARGET microrti_core_build)
-      add_dependencies(microrti_core_dll microrti_core_build)
-   endif ()
-   add_dependencies(microrti_rti microrti_core_dll)
-   add_dependencies(microrti_core_c microrti_core_dll)
+   microrti_core_dll_in("$<TARGET_FILE_DIR:microrti_rti>")
 elseif (APPLE)
    # A program for macOS remembers which library it found each symbol in. One that calls LogicalTimeFactoryFactory
    # or AuthorizerFactoryFactory itself, linked to an RTI library that has them too, would not start with this one

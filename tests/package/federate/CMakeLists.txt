@@ -17,9 +17,9 @@ else ()
 endif ()
 get_target_property(_type MicroRTI::rti TYPE)
 
-# On Windows a program finds its DLLs in its own directory.
+# On Windows a program finds its DLLs in its own directory. With the static libraries there is one: the core.
 function(copy_runtime_dlls target directory)
-   if (WIN32 AND _type STREQUAL "SHARED_LIBRARY")
+   if (WIN32)
       add_custom_command(TARGET ${target} POST_BUILD
          COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
          COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:${target}> "${directory}"
@@ -43,6 +43,7 @@ if (NOT _type STREQUAL "SHARED_LIBRARY")
    # Static libraries: the federate holds its own LogicalTimeFactoryFactory, and the linker leaves ours out.
    add_executable(federate_own_time federate.cpp own_logical_time.cpp)
    target_link_libraries(federate_own_time PRIVATE MicroRTI::rti MicroRTI::authorizer)
+   copy_runtime_dlls(federate_own_time "$<TARGET_FILE_DIR:federate_own_time>")
    run_federate(own_logical_time "$<TARGET_FILE:federate_own_time>" ON)
    return()
 endif ()
