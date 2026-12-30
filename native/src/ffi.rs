@@ -621,7 +621,7 @@ pub struct Pair {
     value: Input,
 }
 
-/// `mrti_message`: what a service or a callback with values carries.
+/// `mrti_message`: what a service or a callback carries, without a serialized message.
 #[repr(C)]
 pub struct Carried {
     subject: Input,
@@ -632,7 +632,7 @@ pub struct Carried {
     regions: Input,
 }
 
-/// `mrti_received`: a callback with values.
+/// `mrti_received`: a callback without a serialized message.
 #[repr(C)]
 pub struct Callback {
     callback: i32,
@@ -704,7 +704,7 @@ impl Sink {
         })
     }
 
-    /// Delivers a callback with values, which stay where they are.
+    /// Delivers a callback whose octets stay where they are.
     fn receive(&self, receive: Receive, received: &Received, time_name: Input) -> Option<String> {
         const FEW: usize = 8;
         let none = Pair { handle: Input::lend(None), value: Input::lend(None) };
@@ -1037,7 +1037,7 @@ pub unsafe extern "C" fn mrti_call(
     }
 }
 
-/// The values of a call.
+/// The pairs of a service.
 ///
 /// # Safety
 /// See the documentation of the module; `values` is null or points to `count` pairs, whose octets are lent like
