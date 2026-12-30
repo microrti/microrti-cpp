@@ -31,6 +31,16 @@ namespace
       return std::wstring(text.begin(), text.end());
    }
 
+   // The value of the interaction. Large enough to be lent to the callback: a small one is copied, and would be there
+   // whatever became of the octets of the core.
+   std::string const VALUE = [] {
+      std::string octets(8192, '\0');
+      for (std::size_t i = 0; i < octets.size(); ++i) {
+         octets[i] = static_cast<char>(i * 7 + i / 256);
+      }
+      return octets;
+   }();
+
    class Federate : public NullFederateAmbassador
    {
    public:
@@ -52,8 +62,8 @@ namespace
          work();
          // Still there, however long it took.
          VariableLengthData const& value = values.begin()->second;
-         if (std::string(static_cast<char const*>(value.data()), value.size()) != "hello") {
-            std::wcerr << L"the interaction lacks its value" << std::endl;
+         if (std::string(static_cast<char const*>(value.data()), value.size()) != VALUE) {
+            std::cerr << "the interaction has lost its value during the callback" << std::endl;
             std::abort();
          }
       }
@@ -249,7 +259,7 @@ bool unloadReceiving(char const* address, char const* federation, int millisecon
       sender->joinFederationExecution(L"sender", L"type", wide(federation));
       sender->publishInteractionClass(hail);
       ParameterHandleValueMap values;
-      values[sender->getParameterHandle(hail, L"Sender")] = VariableLengthData("hello", 5);
+      values[sender->getParameterHandle(hail, L"Sender")] = VariableLengthData(VALUE.data(), VALUE.size());
       sender->sendInteraction(hail, values, VariableLengthData());
       sender->resignFederationExecution(NO_ACTION);
       sender->disconnect();
