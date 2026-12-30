@@ -58,6 +58,7 @@ target_compile_definitions(core_exit_program PRIVATE
    MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
 set(scenarios
    local leaked static namespace thread-local thread-local-thread thread-local-resign thread-local-close
+   thread-local-stranger
    callback-evoked callback-immediate threads)
 if (UNIX)
    list(APPEND scenarios fork)
@@ -115,6 +116,45 @@ foreach (rti embedded network)
          FAIL_REGULAR_EXPRESSION "panicked")
    endforeach ()
 endforeach ()
+
+# The DLL of a federate, unloaded with its RTI ambassador in a static object. Two of them, to unload one alone.
+if (WIN32)
+   foreach (library core_unload_library core_unload_library_copy)
+      add_library(${library} MODULE unload_library.cpp)
+      microrti_compile_settings(${library})
+      target_include_directories(${library} PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+      target_compile_definitions(${library} PRIVATE
+         UNLOAD_LIBRARY
+         MICRORTI_TEST_FOMS="${CMAKE_CURRENT_SOURCE_DIR}/foms")
+      target_link_libraries(${library} PRIVATE
+         MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer Threads::Threads)
+   endforeach ()
+   add_executable(core_unload_program unload_program.cpp system.cpp)
+   microrti_compile_settings(core_unload_program)
+   target_include_directories(core_unload_program PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+   target_link_libraries(core_unload_program PRIVATE Threads::Threads ws2_32)
+   target_compile_definitions(core_unload_program PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+   set(cases unused:own:immediate)
+   foreach (rti embedded network own)
+      list(APPEND cases callback:${rti}:immediate)
+      foreach (model immediate evoked)
+         list(APPEND cases connected:${rti}:${model} closed:${rti}:${model})
+         if (NOT rti STREQUAL "own")
+            list(APPEND cases two:${rti}:${model})
+         endif ()
+      endforeach ()
+   endforeach ()
+   foreach (case IN LISTS cases)
+      string(REPLACE ":" ";" case "${case}")
+      string(REPLACE ";" "_" name "test_core_unload_${case}")
+      add_test(NAME ${name} COMMAND core_unload_program
+         $<TARGET_FILE:core_unload_library> $<TARGET_FILE:core_unload_library_copy> ${case})
+      set_tests_properties(${name} PROPERTIES
+         TIMEOUT 240
+         SKIP_RETURN_CODE 77
+         FAIL_REGULAR_EXPRESSION "panicked")
+   endforeach ()
+endif ()
 
 # The first federation of the README, and one participant alone in the chat, on the RTI inside the process.
 if (TARGET hello)

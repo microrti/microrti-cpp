@@ -18,7 +18,8 @@
 // * Windows: `atexit` in a DLL has a list of its own, run once ExitProcess has ended all the other threads,
 //   which is too late to tell the RTI anything. _crt_atexit registers in the list of the process, which the C
 //   runtime shared with the program (/MD) holds. In a static library, init_seg(lib) puts this before the
-//   objects of the program.
+//   objects of the program. The function is one of the core, a DLL of its own that stays loaded: this library may
+//   be part of a DLL that FreeLibrary unloads long before the process ends.
 
 #include "core/process_end.h"
 
@@ -28,6 +29,15 @@
 
 #ifdef _WIN32
 #include <corecrt_startup.h>
+#ifndef STATIC_RTI
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #endif
 
 #ifdef _MSC_VER
@@ -41,9 +51,26 @@ namespace
    constexpr double LIMIT = 2.0;
 
 #if defined(_WIN32)
-   void __cdecl closeConnections()
+   // Keeps the DLL of the RTI library loaded until the end of the process, as `-z nodelete` does elsewhere. A
+   // static library is part of the program or of a DLL of the federate, which goes when the federate wants. Nothing
+   // here depends on it: what the core calls in the library is given back with each RTI ambassador.
+   void stayLoaded()
    {
-      mrti_end_connections(LIMIT);
+#ifndef STATIC_RTI
+      static char const here = 0;
+      HMODULE library = nullptr;
+      static_cast<void>(GetModuleHandleExW(
+         GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+         reinterpret_cast<LPCWSTR>(&here), &library));
+#endif
+   }
+
+   bool registerInProcess()
+   {
+      stayLoaded();
+      mrti_at_exit const closeConnections = mrti_stay(LIMIT);
+      // Registered before by another copy of this library in the process.
+      return closeConnections == nullptr || _crt_atexit(closeConnections) == 0;
    }
 #elif defined(__APPLE__)
    void closeConnections()
@@ -63,7 +90,7 @@ namespace
    bool registered()
    {
 #if defined(_WIN32)
-      static bool const done = _crt_atexit(&closeConnections) == 0;
+      static bool const done = registerInProcess();
 #elif defined(__APPLE__)
       static bool const done = std::atexit(&closeConnections) == 0;
 #else

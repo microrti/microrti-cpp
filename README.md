@@ -183,12 +183,10 @@ In short; every choice, with its clause, its reason and its test, is in
   destroyed before that.
 * While Windows destroys the `thread_local` objects of a thread, no other thread of the process begins or ends. The
   destructor of an RTI ambassador, `microrti::closeConnection` and Disconnect wait there for the callback in progress
-  as they do elsewhere, and the rest of the end of the connection comes after the end of the thread; Connect fails with
-  `RTIinternalError`. A callback in progress that ends a connection itself, or joins a thread, would wait for the
-  destructor that waits for it: end the connection before the end of the thread then.
-  The library sees that the thread is ending only when it has served that thread before and, for a `thread_local`
-  object in a DLL of the program, when the core was built with Rust 1.98 or later: the destructor of a connected
-  ambassador may wait for ever there otherwise.
+  as they do elsewhere, and the rest of the end of the connection comes after the end of the thread; Connect fails
+  with `RTIinternalError`, and may wait for ever on a thread that never called the library before. A callback in
+  progress that ends a connection itself, or joins a thread, would wait for the destructor that waits for it: end the
+  connection before the end of the thread then.
 * Callbacks in progress on several threads that end the connection of each other's ambassador, or disable each
   other's callbacks, do not wait for each other in a circle: the last to call returns while the callback of the
   other ambassador is still in progress. The federate ambassador of that one must live until its callback returns.
@@ -204,13 +202,19 @@ In short; every choice, with its clause, its reason and its test, is in
   refuses them with `InvalidRangeBound`.
 * Authorization is the RTI's: the library presents the `Credentials` of the federate. The authorization library holds
   the predefined `HLAauthorizer` of the standard, for programs that ask for it.
-* The library stays loaded until the end of the process, also after a `dlclose`; on Windows, `FreeLibrary` must not
-  unload it.
-* Windows lets no thread end while `FreeLibrary` destroys the static objects of the DLL it unloads. The destructor of
-  an RTI ambassador connected in the immediate model waits for a thread, and may then wait for ever; so may the one of
-  a `microrti::EmbeddedRti`, whatever the model and also once the connections to it have ended. Before unloading a DLL,
-  end the connections of its RTI ambassadors, then destroy every `EmbeddedRti` it keeps and the ambassadors made by
-  its `createRTIambassador`, which keep that RTI alive.
+* The RTI library stays loaded until the end of the process, also after `dlclose` or `FreeLibrary`. On Windows, with
+  the static libraries too, so does the core, `microrti_core.dll`. A plug-in that comes with a newer core does not
+  replace the one of a process that is running, and the files of these DLLs cannot be replaced meanwhile.
+* On Windows a DLL of the federate may be unloaded with its RTI ambassadors still connected, in static objects: their
+  destructors tell the RTI at once that the federate leaves, wait for the callback in progress, and leave the end of
+  the threads to the core. Two things are not covered. An ambassador that the DLL never destroys goes on, and its
+  callbacks then run code that is gone. A callback in progress that itself needs the loader of Windows, to load a DLL
+  or to wait for the end of a thread, waits for `FreeLibrary`, which waits for it, for ever. To destroy the
+  ambassadors before `FreeLibrary` avoids both.
+* To know that a DLL is being unloaded or that a thread is ending, the library asks Windows with a function that the
+  documentation of Windows does not mention. It was tried on Windows 11. On a Windows without it, `FreeLibrary` may
+  wait for ever for a connected ambassador or for a `microrti::EmbeddedRti`, and so may the end of a thread that has
+  a connected ambassador in a `thread_local` object and never called the library before.
 
 ## Speed
 

@@ -10,9 +10,10 @@
 //! uses could go before the ambassador, and what tells it after. [`Sentinel`] sees to the order.
 //!
 //! Windows destroys the `thread_local` variables of C++ after the data of Rust, and while it does so no other
-//! thread of the process can begin or end: each needs the lock Windows holds then. Whoever waits there for
-//! another thread to do so waits for ever ([`threads_stand_still`]). A thread that is there already goes on, such
-//! as the one that serves the network.
+//! thread of the process can begin or end: each needs the lock Windows holds then. It holds that lock as well while
+//! `FreeLibrary` destroys the static objects of a DLL. Whoever waits there for another thread to begin or end waits
+//! for ever ([`threads_stand_still`]). A thread that is there already goes on, such as the one that serves the
+//! network.
 //!
 //! The very last step of the process is [`crate::link::end_connections`]. From then on the other threads must
 //! not see their connections end, only the process: [`hold_back`] keeps them.
@@ -24,6 +25,8 @@ use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
+
+use crate::ffi::loader_calls;
 
 /// The first thing destroyed of what the core has on a thread.
 struct Sentinel;
@@ -61,13 +64,16 @@ pub fn thread_data_is_gone() -> bool {
     ALIVE.try_with(|_| ()).is_err()
 }
 
-/// True while Windows destroys the `thread_local` variables of the calling thread: until it is done, no thread of
-/// the process begins or ends. `exit` destroys those of its thread before, when the others still can.
+/// True while Windows has the calling thread construct or destroy the static objects of a DLL, or destroy its own
+/// `thread_local` variables: until that is done, no thread of the process begins or ends. `exit` destroys those of
+/// its thread before, when the others still can.
 ///
-/// Not seen on a thread that enters the core for the first time then, whose data of Rust begins there; nor, before
+/// Who is told so leaves the end of a thread to later, when the DLL may be gone. The loader is therefore only
+/// asked when the core is sure to stay, see [`loader_calls`]. Otherwise all that is seen is the end of a thread,
+/// and not on a thread that enters the core for the first time then, whose data of Rust begins there; nor, before
 /// Rust 1.98, for a variable in a DLL loaded after the core, which goes before that data.
 pub fn threads_stand_still() -> bool {
-    cfg!(windows) && thread_data_is_gone()
+    cfg!(windows) && (loader_calls() || thread_data_is_gone())
 }
 
 /// A number no other living thread has, zero excepted.

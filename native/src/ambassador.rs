@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::embedded::{SHARED_SCHEME, is_embedded, reach_shared};
-use crate::ending::{delivering, process_is_ending, threads_stand_still};
+use crate::ending::{delivering, process_is_ending, thread_data_is_gone, threads_stand_still};
 use crate::link::NetworkLink;
 use crate::registry::Registry;
 use crate::waiting::{Awaited, Callbacks, Connection, Taken, Turn, Wait};
@@ -213,11 +213,13 @@ impl Ambassador {
     /// logical time implementation its times are in (none before the first Join of the connection), which
     /// the client fixes for each callback: the one of the Join the callback belongs to, also while a Join
     /// is returning and after a resignation. It returns what went wrong in the federate ambassador, if
-    /// anything did.
+    /// anything did. `let_go` is for [`Ambassador::end_callbacks`]: what `deliver` uses of the C++ side is given
+    /// back then, and `deliver` not called again, although the client still has it.
     pub fn connect(
         &self,
         model: CallbackModel,
         deliver: impl Fn(&CallbackRequest, Option<&str>) -> Option<String> + Send + Sync + 'static,
+        let_go: impl Fn() + Send + Sync + 'static,
         configuration: Option<&RtiConfiguration>,
         credentials: Option<&Credentials>,
     ) -> RtiResult<ConfigurationResult> {
@@ -237,7 +239,8 @@ impl Ambassador {
                 RtiError::internal("the callback in progress of the last connection waits for this one")
             })
         };
-        if threads_stand_still() {
+        // The constructor of a static object of a DLL may connect: nobody waits for the new threads then.
+        if cfg!(windows) && thread_data_is_gone() {
             return Err(RtiError::internal("the calling thread is ending: no thread can begin meanwhile"));
         }
         let _turn = self.turn.take().ok_or_else(circle)?;
@@ -245,6 +248,7 @@ impl Ambassador {
         connected().map_or(Ok(()), Err)?;
         let number = self.begun.fetch_add(1, Ordering::SeqCst) + 1;
         let connection = Arc::new(Connection::new(number));
+        let _ = connection.let_go.set(Box::new(let_go));
         self.add(&connection)?;
         let end = SetWhenDropped(Arc::clone(&connection));
         // For the callback in progress of a connection that was lost: the client waits for it whatever comes of
@@ -292,11 +296,19 @@ impl Ambassador {
         while !self.finish() && !self.leave() {}
     }
 
-    /// The part of [`Ambassador::end`] after which no callback comes any more, for a thread that has another one
-    /// do the rest later.
+    /// The part of [`Ambassador::end`] that waits for no thread to end, for a thread that has another one do the
+    /// rest later. Afterwards the C++ side may be unloaded: nothing of it is running, called or kept any more,
+    /// except for a callback in progress that waits for this thread. The RTI is told at once.
     pub fn end_callbacks(&self) {
         self.ended.store(true, Ordering::SeqCst);
-        self.silence();
+        if self.silence() {
+            for connection in self.connections() {
+                if let Some(let_go) = connection.let_go.get() {
+                    let_go();
+                }
+            }
+        }
+        self.cut();
     }
 
     /// Disconnect (4.3). Afterwards the receiver of the callbacks is gone.
@@ -381,14 +393,16 @@ impl Ambassador {
         let _ = self.rti.is_connected();
     }
 
-    /// Stops the callbacks and waits for the one in progress, except in a circle.
-    fn silence(&self) {
+    /// Stops the callbacks and waits for the one in progress: until it has returned from the C++ side to
+    /// [`Callbacks::deliver`]. Returns false in a circle, where that one goes on.
+    fn silence(&self) -> bool {
         let (_, callback) = self.mute();
-        if let Some(number) = callback
-            && let Some(_wait) = Wait::begin(Awaited::Callback(Arc::clone(&self.callbacks), number))
-        {
+        let Some(number) = callback else { return true };
+        let wait = Wait::begin(Awaited::Callback(Arc::clone(&self.callbacks), number));
+        if wait.is_some() {
             self.callbacks.wait(number);
         }
+        wait.is_some()
     }
 
     /// Stops the callbacks of the connections, which are about to end. Returns the connections, and the number
@@ -560,7 +574,7 @@ mod tests {
     #[test]
     fn a_disable_that_the_client_refuses_closes_no_circle() {
         let saving = scripted();
-        saving.connect(CallbackModel::Evoked, |_, _| None, None, None).unwrap();
+        saving.connect(CallbackModel::Evoked, |_, _| None, NOTHING, None, None).unwrap();
         saving.join(None, "one", "Saved", None).unwrap();
         let save = InitiateFederateSave { label: "label".to_owned() };
         saving.mock().unwrap().push_callback(callback_request::CallbackRequest::InitiateFederateSave(save));
@@ -601,6 +615,38 @@ mod tests {
     }
 
     #[test]
+    fn the_receiver_is_let_go_of_at_once_after_its_last_callback() {
+        let ambassador = scripted();
+        let mock = ambassador.mock().unwrap();
+        let (begun, begins) = mpsc::channel();
+        let (events, happened) = mpsc::channel();
+        let released = events.clone();
+        let deliver = move |_: &CallbackRequest, _: Option<&str>| {
+            begun.send(()).unwrap();
+            // A thread that is slow to come back from the C++ side, once the federate ambassador is done.
+            thread::sleep(Duration::from_millis(300));
+            events.send("returned").unwrap();
+            None
+        };
+        let let_go = move || released.send("let go").unwrap();
+        ambassador.connect(CallbackModel::Immediate, deliver, let_go, None, None).unwrap();
+        let save = || {
+            let save = InitiateFederateSave { label: "label".to_owned() };
+            mock.push_callback(callback_request::CallbackRequest::InitiateFederateSave(save));
+        };
+        save();
+        begins.recv().unwrap();
+        // The second one would come right after the first.
+        save();
+        ambassador.end_callbacks();
+        assert_eq!(happened.try_iter().collect::<Vec<_>>(), ["returned", "let go"]);
+        assert!(mock.is_closed(), "the RTI is told at once");
+        // What is left is for another thread.
+        thread::scope(|scope| scope.spawn(|| ambassador.end()).join().unwrap());
+        assert_eq!(happened.try_iter().count(), 0);
+    }
+
+    #[test]
     fn a_connect_refused_because_the_ambassador_has_ended_waits_for_nothing() {
         let (ended, polling) = (scripted(), Arc::<Callbacks>::default());
         ended.end();
@@ -612,7 +658,7 @@ mod tests {
             let refused = scope.spawn(move || {
                 let callback = || {
                     begun.send(this_thread()).unwrap();
-                    ended.connect(CallbackModel::Evoked, |_, _| None, None, None)
+                    ended.connect(CallbackModel::Evoked, |_, _| None, NOTHING, None, None)
                 };
                 asked.deliver(&Connection::new(1), callback, NOTHING, NOTHING)
             });

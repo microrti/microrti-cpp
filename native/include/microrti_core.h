@@ -85,10 +85,18 @@
  * so, and may call every function. Once `exit` has destroyed the thread-local data of its thread, another
  * thread does the work while the caller waits, and delivers the callbacks it evokes.
  *
- * While Windows destroys the thread_local objects of C++ of a thread, no other thread of the process begins or
- * ends. Called there, mrti_disconnect, mrti_close and mrti_ambassador_free wait for the callback in progress, but
- * the release function is called later by another thread, once this one has ended or when the ambassador is
- * connected or freed; mrti_connect fails with RTIinternalError.
+ * While Windows destroys the thread_local objects of C++ of a thread, or constructs or destroys the static
+ * objects of a DLL that is loaded or unloaded, no other thread of the process begins or ends. Called there,
+ * mrti_disconnect, mrti_close and mrti_ambassador_free tell the RTI that the connection is over and wait for the
+ * callback in progress to return to the core, but not for the threads of the connection to end.
+ * mrti_ambassador_free calls the release function before it returns, and another thread does the rest later;
+ * after the two others the release function is called when the ambassador is connected or freed.
+ * mrti_embedded_free leaves the end of the RTI to another thread. mrti_connect fails with RTIinternalError on a
+ * thread that is ending. A callback in progress that itself needs the loader of Windows, to load a DLL or to wait
+ * for the end of a thread, waits for ever there, and so does the function that waits for it.
+ *
+ * The core sees all this once mrti_stay has kept it loaded, on a Windows that lets it ask. Otherwise it sees only
+ * the end of a thread it has served before: elsewhere the functions above may wait for ever.
  *
  * Windows ends the other threads of a process before it destroys the static objects of its DLLs. From then on
  * nothing takes a lock or waits: mrti_ambassador_free, mrti_embedded_free, mrti_close and mrti_end_connections do
@@ -105,7 +113,9 @@
  * nothing. Nothing else may be called there.
  *
  * The library that holds the core must stay loaded until the process ends: the core has threads of its own.
- * macOS never unloads it; link it with `-z nodelete` on Linux, and do not call FreeLibrary on Windows.
+ * macOS never unloads it; link it with `-z nodelete` on Linux. On Windows the core is a DLL, which mrti_stay keeps
+ * loaded, and the library that uses it may go: once every ambassador it made is freed, nothing of the core leads
+ * there any more.
  */
 #ifndef MICRORTI_CORE_H
 #define MICRORTI_CORE_H
@@ -118,7 +128,7 @@ extern "C" {
 #endif
 
 /* Changes when this file changes in a way that breaks a caller; mrti_abi_version returns it. */
-#define MRTI_ABI_VERSION 2u
+#define MRTI_ABI_VERSION 3u
 
 #define MRTI_OK 0
 #define MRTI_FAILED 1
@@ -163,6 +173,14 @@ int32_t mrti_core_version(mrti_buffer* version, mrti_buffer* failure);
 int32_t mrti_hla_version(mrti_buffer* version, mrti_buffer* failure);
 /* The last step of the process: see "The end of the process" above. `limit` in seconds. */
 void mrti_end_connections(double limit);
+#ifdef _WIN32
+typedef void (*mrti_at_exit)(void);
+/* Keeps the core loaded until the end of the process. Returns a function that calls mrti_end_connections(limit),
+ * for the caller to register with _crt_atexit: it is in the core, and stays when the caller is unloaded. Null
+ * after the first call in the process: once registered is enough. To be called when the caller is initialized: the
+ * function runs after the destructors registered later. */
+mrti_at_exit mrti_stay(double limit);
+#endif
 
 /* ---- RTI ambassadors ---- */
 int32_t mrti_ambassador_new(int64_t* ambassador, mrti_buffer* failure);

@@ -263,9 +263,20 @@ namespace
          std::exit(STATUS);
       }
       if (scenario == "thread-local-thread" || scenario == "thread-local-resign" ||
-          scenario == "thread-local-close") {
+          scenario == "thread-local-close" || scenario == "thread-local-stranger") {
          watchSteps();
+         std::unique_ptr<RTIambassador> given;
+         if (scenario == "thread-local-stranger") {
+            given = factory.createRTIambassador();
+            enter(*given, receiver(), HLA_IMMEDIATE, address);
+         }
          std::thread([&] {
+            if (given != nullptr) {
+               // The first thing this thread asks of the library is to destroy the ambassador, when it ends.
+               ofThread = std::move(given);
+               step = "the destructor of the ambassador, on a thread the library does not know";
+               return;
+            }
             std::unique_ptr<RTIambassador> made = factory.createRTIambassador();
             closingOfThread.address = address;
             std::unique_ptr<RTIambassador>& kept = scenario == "thread-local-resign"  ? resigningOfThread.rti

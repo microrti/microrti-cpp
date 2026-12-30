@@ -20,7 +20,7 @@
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::ending::{Delivery, Over, delivering, this_thread};
@@ -46,6 +46,9 @@ pub struct Connection {
     pub made: AtomicBool,
     /// Set when the receiver of the C++ side is gone.
     pub over: Over,
+    /// Lets go of the C++ side before the client does. For a thread that cannot wait for the client, once no
+    /// callback is in progress nor can begin.
+    pub let_go: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Connection {
@@ -56,6 +59,7 @@ impl Connection {
             muted: AtomicBool::new(false),
             made: AtomicBool::new(false),
             over: Over::default(),
+            let_go: OnceLock::new(),
         }
     }
 }

@@ -32,6 +32,17 @@ foreach (scenario static first-use services nothing-freed callback-evoked callba
       FAIL_REGULAR_EXPRESSION "panicked")
 endforeach ()
 
+if (WIN32)
+   add_library(native_free_library_module MODULE free_library_module.cpp)
+   microrti_compile_settings(native_free_library_module)
+   target_link_libraries(native_free_library_module PRIVATE microrti_core_c Threads::Threads)
+   add_executable(native_free_library_program free_library_program.cpp)
+   microrti_compile_settings(native_free_library_program)
+   add_test(NAME test_native_free_library
+      COMMAND native_free_library_program $<TARGET_FILE:native_free_library_module>)
+   set_tests_properties(test_native_free_library PROPERTIES TIMEOUT 120 FAIL_REGULAR_EXPRESSION "panicked")
+endif ()
+
 if (UNIX)
    add_library(native_unload_module MODULE unload_module.cpp)
    microrti_compile_settings(native_unload_module)

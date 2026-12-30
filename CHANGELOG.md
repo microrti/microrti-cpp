@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, a program that unloaded the library, or a DLL that holds it, ended with an access violation: `exit`
+  called a function of the library that was gone. It did so even when nothing had been left open, and when the library
+  had not been used at all. Where the RTI at the address `embedded:` had been used, the crash came sooner, a moment
+  after `FreeLibrary`. The core now stays loaded until the end of the process, and so does the RTI library when it is
+  a DLL; a DLL of the federate that holds the static libraries is unloaded as before.
+- On Windows, `FreeLibrary` never returned when the DLL kept an RTI ambassador connected in the immediate model, or a
+  `microrti::EmbeddedRti`, in a static object. It returns, the RTI is told at once that the federate leaves, and a
+  callback in progress is waited for. The README tells under "Limits" what is still not covered.
+- On Windows, a thread with a connected RTI ambassador in a `thread_local` object could wait for ever at its end: when
+  the thread had never called the library before, and, for an object in a DLL of the program, when the core was built
+  with a Rust older than 1.98. The archives are built with a newer one.
+
 ## [0.1.0] - 2026-12-29
 
 First release: the C++ interface of HLA 4 (IEEE Std 1516.1-2025), on top of the Rust crates 0.8.3 of MicroRTI.

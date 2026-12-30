@@ -193,7 +193,7 @@ mod tests {
         };
         let ambassador = Ambassador::new(Source::Global);
         let configuration = RtiConfiguration::new().with_rti_address(address);
-        ambassador.connect(CallbackModel::Immediate, deliver, Some(&configuration), None).unwrap();
+        ambassador.connect(CallbackModel::Immediate, deliver, || {}, Some(&configuration), None).unwrap();
         (ambassador, count)
     }
 

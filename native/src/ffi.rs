@@ -21,10 +21,14 @@
 #![allow(clippy::missing_safety_doc)]
 
 use std::any::Any;
+#[cfg(windows)]
+use std::ffi::c_char;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -47,7 +51,7 @@ use crate::registry::in_child;
 use crate::waiting::Wait;
 
 /// `MRTI_ABI_VERSION` of the header this file implements.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 const OK: i32 = 0;
 const FAILED: i32 = 1;
@@ -192,6 +196,61 @@ unsafe extern "system" {
 #[cfg(windows)]
 fn threads_are_gone() -> bool {
     RtlDllShutdownInProgress() != 0
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut c_void) -> i32;
+    fn GetProcAddress(
+        module: *mut c_void,
+        name: *const c_char,
+    ) -> Option<unsafe extern "system" fn() -> isize>;
+}
+
+/// `RtlIsThreadWithinLoaderCallout`, found by [`mrti_stay`] once the core is sure to stay. In no header and no
+/// documentation: a Windows without it is one where the loader cannot be asked.
+#[cfg(windows)]
+static WITHIN_LOADER_CALLOUT: OnceLock<extern "system" fn() -> u8> = OnceLock::new();
+
+/// True when the loader of Windows is calling the functions of the DLLs on this thread, for one that is loaded or
+/// unloaded or for a thread that ends. It holds its lock then: no thread begins or ends.
+///
+/// Always false when the core may be unloaded. Whoever is told so leaves threads of the core behind, and to wait
+/// for ever is better than a thread whose code is gone.
+pub fn loader_calls() -> bool {
+    #[cfg(windows)]
+    if let Some(within) = WITHIN_LOADER_CALLOUT.get() {
+        return within() != 0;
+    }
+    false
+}
+
+/// Keeps the core loaded until the end of the process, and finds how to ask the loader if that is done.
+#[cfg(windows)]
+fn stay_loaded() {
+    const PIN: u32 = 1;
+    const FROM_ADDRESS: u32 = 4;
+    let here: extern "C" fn() = end_connections_at_exit;
+    let mut module = std::ptr::null_mut();
+    // SAFETY: with FROM_ADDRESS the name is any address in the module, and `module` is valid for a write.
+    let stays = unsafe { GetModuleHandleExW(PIN | FROM_ADDRESS, here as *const u16, &raw mut module) } != 0;
+    if !stays {
+        return;
+    }
+    let ntdll: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+    // SAFETY: the two names end with a zero. Every process has this DLL, and a null module is only not found.
+    let found = unsafe {
+        GetProcAddress(GetModuleHandleW(ntdll.as_ptr()), c"RtlIsThreadWithinLoaderCallout".as_ptr())
+    };
+    if let Some(function) = found {
+        // SAFETY: this is the type of that function: no argument, and a BOOLEAN.
+        let function = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, extern "system" fn() -> u8>(function)
+        };
+        let _ = WITHIN_LOADER_CALLOUT.set(function);
+    }
 }
 
 /// Runs the body of a function where the client can run; a panic is the error of the result.
@@ -436,6 +495,29 @@ pub extern "C" fn mrti_end_connections(limit: f64) {
     quietly(|| end_connections(seconds(limit)));
 }
 
+/// The argument of the first [`mrti_stay`].
+#[cfg(windows)]
+static EXIT_LIMIT: OnceLock<f64> = OnceLock::new();
+
+#[cfg(windows)]
+extern "C" fn end_connections_at_exit() {
+    if let Some(limit) = EXIT_LIMIT.get() {
+        mrti_end_connections(*limit);
+    }
+}
+
+/// `mrti_at_exit`
+#[cfg(windows)]
+pub type AtExit = Option<extern "C" fn()>;
+
+/// `mrti_stay`
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "C" fn mrti_stay(limit: f64) -> AtExit {
+    stay_loaded();
+    EXIT_LIMIT.set(limit).is_ok().then_some(end_connections_at_exit as extern "C" fn())
+}
+
 // ---- RTI ambassadors ----
 
 /// `mrti_ambassador_new`
@@ -473,6 +555,16 @@ pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
         return;
     }
     let Some(ambassador) = AMBASSADORS.remove(ambassador) else { return };
+    if threads_stand_still() {
+        // The other thread begins once Windows is done with this one, and the DLL of the caller may be gone then.
+        // Without that thread nobody drops the ambassador: to drop it here would wait.
+        let later = ManuallyDrop::new(Arc::clone(&ambassador));
+        let _ = thread::Builder::new().spawn(move || ManuallyDrop::into_inner(later).end());
+        if !ambassador.within_callback() {
+            quietly(|| ambassador.end_callbacks());
+        }
+        return;
+    }
     // `end` closes first: another thread inside a function of this ambassador shares it, and dropping it
     // here would neither end the connection nor wait for the callback in progress.
     if !thread_data_is_gone() {
@@ -482,14 +574,6 @@ pub extern "C" fn mrti_ambassador_free(ambassador: i64) {
         });
     }
     let within = ambassador.within_callback();
-    if threads_stand_still() {
-        // The other thread begins once this one has ended. Without it, the process is ending.
-        let later = Arc::clone(&ambassador);
-        if thread::Builder::new().spawn(move || later.end()).is_ok() && !within {
-            quietly(|| ambassador.end_callbacks());
-        }
-        return;
-    }
     let callback = ambassador.callback_in_progress();
     if let Ok(thread) = thread::Builder::new().spawn(move || ambassador.end())
         && !within
@@ -512,10 +596,10 @@ pub type Deliver = unsafe extern "C" fn(
 /// `mrti_release`
 pub type Release = unsafe extern "C" fn(context: *mut c_void);
 
-/// Where the callbacks of a connection go. Dropping it releases the context.
+/// Where the callbacks of a connection go. Dropping it releases the context, if that was not done before.
 struct Sink {
     deliver: Option<Deliver>,
-    release: Option<Release>,
+    release: Mutex<Option<Release>>,
     context: *mut c_void,
 }
 
@@ -536,8 +620,8 @@ impl Sink {
         let mut failure = Buffer { data: std::ptr::null_mut(), length: 0, capacity: 0 };
         request.lend(|pieces| {
             let time = Input::lend(time.map(str::as_bytes));
-            // SAFETY: the context is not released before `self` is dropped; the octets and the buffer
-            // outlive the call.
+            // SAFETY: the context is not released before the last callback has returned (see `let_go`); the
+            // octets and the buffer outlive the call.
             unsafe { deliver(self.context, pieces.as_ptr(), pieces.len(), time, &raw mut failure) };
         });
         if failure.data.is_null() {
@@ -551,12 +635,20 @@ impl Sink {
     }
 }
 
-impl Drop for Sink {
-    fn drop(&mut self) {
-        if let Some(release) = self.release {
+impl Sink {
+    /// Releases the context. For when no callback is in progress nor can begin.
+    fn let_go(&self) {
+        let release = self.release.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(release) = release {
             // SAFETY: called once, when nothing can deliver any more.
             unsafe { release(self.context) };
         }
+    }
+}
+
+impl Drop for Sink {
+    fn drop(&mut self) {
+        self.let_go();
     }
 }
 
@@ -592,11 +684,11 @@ pub unsafe extern "C" fn mrti_connect(
     failure: *mut Buffer,
 ) -> i32 {
     // Before anything can fail: the context is released in every case.
-    let sink = Sink { deliver, release, context };
+    let sink = Sink { deliver, release: Mutex::new(release), context };
     // SAFETY: promised by the caller.
     unsafe {
         guard(failure, move || {
-            let sink = sink;
+            let sink = Arc::new(sink);
             let ambassador = AMBASSADORS.get_own(ambassador)?;
             if sink.deliver.is_none() {
                 return Err(RtiError::internal("the receiver of the callbacks is missing"));
@@ -613,9 +705,15 @@ pub unsafe extern "C" fn mrti_connect(
             };
             let configuration = self::configuration(configuration.optional())?;
             let credentials = self::credentials(credentials.optional())?;
+            let kept = Arc::downgrade(&sink);
             let connected = ambassador.connect(
                 model,
                 move |request, time| sink.deliver(request, time),
+                move || {
+                    if let Some(sink) = kept.upgrade() {
+                        sink.let_go();
+                    }
+                },
                 configuration.as_ref(),
                 credentials.as_ref(),
             )?;
@@ -866,10 +964,14 @@ pub extern "C" fn mrti_embedded_free(embedded: i64) {
         return;
     }
     let Some(rti) = EMBEDDED.remove(embedded) else { return };
-    if !thread_data_is_gone() {
-        quietly(|| drop(rti));
-    } else if let Ok(thread) = thread::Builder::new().spawn(move || drop(rti))
-        && !threads_stand_still()
+    let still = threads_stand_still();
+    if !still && !thread_data_is_gone() {
+        return quietly(|| drop(rti));
+    }
+    // Without a thread to drop it the RTI stays: here that would wait for the end of its own thread.
+    let rti = ManuallyDrop::new(rti);
+    if let Ok(thread) = thread::Builder::new().spawn(move || drop(ManuallyDrop::into_inner(rti)))
+        && !still
     {
         let _ = thread.join();
     }
