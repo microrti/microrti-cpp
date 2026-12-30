@@ -38,13 +38,20 @@ namespace microrti
          writeData(writer, field, octetsOf(handle));
       }
 
+      // The content of a set of handles.
+      template <class Set>
+      void writeHandles(Writer& writer, Set const& handles)
+      {
+         for (auto const& handle : handles) {
+            writeHandle(writer, 1, handle);
+         }
+      }
+
       template <class Set>
       void writeHandleSet(Writer& writer, int field, Set const& handles)
       {
          std::size_t const set = writer.begin(field);
-         for (auto const& handle : handles) {
-            writeHandle(writer, 1, handle);
-         }
+         writeHandles(writer, handles);
          writer.end(set);
       }
 
@@ -86,10 +93,10 @@ namespace microrti
          LentValues& operator=(LentValues const&) = delete;
 
          // A message with these values, valid as long as they are.
-         mrti_message with(Octets subject, Octets tag, Octets time = Octets()) const
+         mrti_message with(Octets subject, Octets tag, Octets time = Octets(), Octets regions = Octets()) const
          {
             mrti_pair const* const pairs = _count > FEW ? _many.data() : _few;
-            return mrti_message{where(subject), pairs, _count, where(tag), where(time)};
+            return mrti_message{where(subject), pairs, _count, where(tag), where(time), where(regions)};
          }
 
       private:

@@ -1667,14 +1667,12 @@ namespace microrti
             ExceptionId::InteractionClassNotPublished, ExceptionId::InteractionParameterNotDefined,
             ExceptionId::InteractionClassNotDefined, ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress,
             ExceptionId::FederateNotExecutionMember, ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(121);
-         writeHandle(request, 1, interactionClass);
-         writeHandleValueMap(request, 2, parameterValues);
-         writeHandleSet(request, 3, regions);
-         request.lentOctets(4, octetsOf(userSuppliedTag));
-         request.end(message);
-         exchange(request, 122, raised);
+         LentValues const values(parameterValues);
+         Writer regionHandles;
+         writeHandles(regionHandles, regions);
+         mrti_message const message = values.with(octetsOf(interactionClass), octetsOf(userSuppliedTag), Octets(),
+            regionHandles.content());
+         send(121, message, 122, raised);
       }
 
       // Send Interaction With Regions service (9.12); wire message SendInteractionWithRegionsAndTimeRequest.
@@ -1687,15 +1685,13 @@ namespace microrti
             ExceptionId::InteractionClassNotPublished, ExceptionId::InteractionParameterNotDefined,
             ExceptionId::InteractionClassNotDefined, ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress,
             ExceptionId::FederateNotExecutionMember, ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(122);
-         writeHandle(request, 1, interactionClass);
-         writeHandleValueMap(request, 2, parameterValues);
-         writeHandleSet(request, 3, regions);
-         request.lentOctets(4, octetsOf(userSuppliedTag));
-         writeTime(request, 5, time);
-         request.end(message);
-         Response const response = exchange(request, 123, raised);
+         LentValues const values(parameterValues);
+         VariableLengthData const encodedTime = encoded(time);
+         Writer regionHandles;
+         writeHandles(regionHandles, regions);
+         mrti_message const message = values.with(octetsOf(interactionClass), octetsOf(userSuppliedTag),
+            octetsOf(encodedTime), regionHandles.content());
+         Response const response = send(122, message, 123, raised);
          return response.read([](Reader r) { return readMessageRetraction(resultMessage(r)); });
       }
 

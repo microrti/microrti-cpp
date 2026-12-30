@@ -316,6 +316,7 @@ INVALID_ENUM = {
 SENT_WITHOUT_MESSAGE = {
     "UpdateAttributeValuesRequest", "UpdateAttributeValuesWithTimeRequest",
     "SendInteractionRequest", "SendInteractionWithTimeRequest",
+    "SendInteractionWithRegionsRequest", "SendInteractionWithRegionsAndTimeRequest",
 }  # fmt: skip
 RECEIVED_WITHOUT_MESSAGE = {
     "ReflectAttributeValues", "ReflectAttributeValuesWithTime", "ReceiveInteraction", "ReceiveInteractionWithTime",
@@ -452,17 +453,21 @@ def sending(method, inputs, request, numbers):
     for parameter in inputs.values():
         kind = parameter.kind
         role = ("values" if kind in HANDLE_MAPS else "tag" if kind == "VariableLengthData"
-                else "time" if kind == "LogicalTime" else "subject" if kind in HANDLES else None)  # fmt: skip
+                else "time" if kind == "LogicalTime" else "regions" if kind == "RegionHandleSet"
+                else "subject" if kind in HANDLES else None)  # fmt: skip
         if role is None or role in parts:
             fail("%s: no place for %s among what mrti_send takes" % (method.signature(), parameter.name))
         parts[role] = parameter.name
-    if set(parts) - {"time"} != {"subject", "values", "tag"}:
+    if set(parts) - {"time", "regions"} != {"subject", "values", "tag"}:
         fail("%s lacks what mrti_send takes" % method.signature())
     out = ["LentValues const values(%s);" % parts["values"]]
     given = ["octetsOf(%s)" % parts["subject"], "octetsOf(%s)" % parts["tag"]]
     if "time" in parts:
         out.append("VariableLengthData const encodedTime = encoded(%s);" % parts["time"])
         given.append("octetsOf(encodedTime)")
+    if "regions" in parts:
+        out += ["Writer regionHandles;", "writeHandles(regionHandles, %s);" % parts["regions"]]
+        given += ([] if "time" in parts else ["Octets()"]) + ["regionHandles.content()"]
     out += wrap("mrti_message const message = values.with(", given, "   ", ");")
     response = request[: -len("Request")] + "Response"
     return out, "send(%d, message, %d, raised)" % (number, numbers["CallResponse"][response])
@@ -698,7 +703,8 @@ def received_part(parameter):
     if kind in HANDLES and place:
         return ["auto const %s = handleAt<%s>(%s);" % (name, kind, place)], name
     if kind == "RegionHandleSet" and parameter.mode == "optional":
-        return [], "nullptr"
+        return (["RegionHandleSet const %s = regionsAt(message.regions);" % name],
+                "message.regions.data == nullptr ? nullptr : &%s" % name)  # fmt: skip
     if kind == "LogicalTime":
         return ["std::unique_ptr<LogicalTime> const %s = timeAt(times, message.time);" % name], "given(%s)" % name
     if kind == "OrderType" and name in ("sentOrderType", "receivedOrderType"):
@@ -801,6 +807,11 @@ def generate_callbacks(messages, oneofs, methods, clauses):
         "         std::unique_ptr<LogicalTime> timeAt(CallbackTimes& times, mrti_bytes octets)",
         "         {",
         "            return octets.data == nullptr ? nullptr : times.decode(Octets(octets));",
+        "         }",
+        "",
+        "         RegionHandleSet regionsAt(mrti_bytes octets)",
+        "         {",
+        "            return octets.data == nullptr ? RegionHandleSet() : readConveyedRegions(Reader(Octets(octets)));",
         "         }",
         "      }",
         "",

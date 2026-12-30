@@ -171,10 +171,11 @@ typedef struct mrti_message {
    mrti_pair const* values; /* `count` of them */
    size_t count;
    mrti_bytes tag;
-   mrti_bytes time; /* the encoded logical time, of the services and of the callbacks that have one */
+   mrti_bytes time;    /* the encoded logical time, of the services and of the callbacks that have one */
+   mrti_bytes regions; /* a serialized RegionHandleSet, of the services that have one; ConveyedRegionSet, received */
 } mrti_message;
 
-/* A callback with values. A time that is null is one the RTI did not send. */
+/* A callback with values. A time or regions that are null are some the RTI did not send. */
 typedef struct mrti_received {
    int32_t callback; /* the number of its alternative in CallbackRequest */
    mrti_message message;
@@ -185,7 +186,7 @@ typedef struct mrti_received {
    mrti_bytes retraction;
 } mrti_received;
 
-/* Delivers one callback with values: Reflect Attribute Values or Receive Interaction, without regions.
+/* Delivers one callback with values: Reflect Attribute Values or Receive Interaction.
  * Everything `received` points to is lent until this function returns; a value may be at any address. The rest is as
  * for mrti_deliver. */
 typedef void (*mrti_receive)(void* context, mrti_received const* received, mrti_bytes time_name,
@@ -269,9 +270,9 @@ int32_t mrti_within_callback(int64_t ambassador, int32_t* within, mrti_buffer* f
  * is not a failure: it is the alternative ExceptionData of the CallResponse. */
 int32_t mrti_call(int64_t ambassador, mrti_bytes const* request, size_t pieces, mrti_buffer* response,
                   mrti_buffer* failure);
-/* The same exchange for a service that sends values: Update Attribute Values (6.10) and Send Interaction (6.12),
- * with and without time. `service` is the number of its alternative in CallRequest. Nothing refers to the octets of
- * `message` once the function has returned.
+/* The same exchange for a service that sends values: Update Attribute Values (6.10), Send Interaction (6.12) and Send
+ * Interaction With Regions (9.12), with and without time. `service` is the number of its alternative in CallRequest.
+ * Nothing refers to the octets of `message` once the function has returned.
  * `response` stays empty when the RTI has done what it was asked and has no more to say; anything else, an exception
  * or a retraction handle, is the CallResponse, as mrti_call gives it. */
 int32_t mrti_send(int64_t ambassador, int32_t service, mrti_message const* message, mrti_buffer* response,

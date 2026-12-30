@@ -28,7 +28,9 @@ namespace
 {
    // The alternatives of CallRequest and of CallbackRequest that need no message.
    std::vector<std::string> const SENT = {"UpdateAttributeValuesRequest", "UpdateAttributeValuesWithTimeRequest",
-                                          "SendInteractionRequest", "SendInteractionWithTimeRequest"};
+                                          "SendInteractionRequest", "SendInteractionWithTimeRequest",
+                                          "SendInteractionWithRegionsRequest",
+                                          "SendInteractionWithRegionsAndTimeRequest"};
    std::vector<std::string> const RECEIVED = {"ReflectAttributeValues", "ReflectAttributeValuesWithTime",
                                               "ReceiveInteraction", "ReceiveInteractionWithTime"};
 
@@ -241,6 +243,7 @@ namespace
       ParameterHandleValueMap values;
       std::string tag = "tag";
       std::string time = "time";
+      RegionHandleSet regions;
    };
 
    AttributeHandleValueMap ofAttributes(ParameterHandleValueMap const& values)
@@ -290,8 +293,10 @@ namespace
       LentValues const ofUpdate(attributes);
       LentValues const ofInteraction(given.values);
       LentValues const& values = update ? ofUpdate : ofInteraction;
+      Writer regions;
+      writeHandles(regions, given.regions);
       mrti_message const message =
-         values.with(Octets(given.subject), Octets(given.tag), Octets(given.time));
+         values.with(Octets(given.subject), Octets(given.tag), Octets(given.time), regions.content());
       CoreBuffer response;
       CoreBuffer failure;
       std::int32_t const outcome =
@@ -314,6 +319,8 @@ namespace
             writer.lentOctets(field.number, Octets(given.tag));
          } else if (field.type == "LogicalTime") {
             writeData(writer, field.number, Octets(given.time));
+         } else if (field.type == "RegionHandleSet") {
+            writeHandleSet(writer, field.number, given.regions);
          } else {
             REQUIRE(field.number == 1);
             writeData(writer, 1, Octets(given.subject));
@@ -353,6 +360,7 @@ namespace
       all[1].tag.clear();
       all[1].time.clear();
       all[2].values = sample<ParameterHandleValueMap>(1);
+      all[2].regions = {sample<RegionHandle>(1), RegionHandle(), sample<RegionHandle>(2)};
       for (std::size_t const size : {std::size_t{1}, std::size_t{4095}, std::size_t{4096}, std::size_t{4097},
                                      std::size_t{1} << 20}) {
          Arguments sized;

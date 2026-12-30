@@ -629,6 +629,7 @@ pub struct Carried {
     count: usize,
     tag: Input,
     time: Input,
+    regions: Input,
 }
 
 /// `mrti_received`: a callback with values.
@@ -721,6 +722,8 @@ impl Sink {
                 *place = Pair { handle: Input::lend(handle), value: Input::lend(Some(value)) };
             }
         });
+        // Few callbacks convey regions, and theirs are few: they stay a message.
+        let regions = received.regions.map(Message::encode_to_vec);
         let callback = Callback {
             callback: received.callback,
             message: Carried {
@@ -729,6 +732,7 @@ impl Sink {
                 count,
                 tag: Input::lend(Some(received.tag)),
                 time: Input::lend(received.timed.time),
+                regions: Input::lend(regions.as_deref()),
             },
             transportation: Input::lend(received.transportation),
             producer: Input::lend(received.producer),
@@ -1065,6 +1069,7 @@ pub unsafe extern "C" fn mrti_send(
                 values: pairs(message.values, message.count),
                 tag: message.tag.optional().unwrap_or_default(),
                 time: message.time.optional().unwrap_or_default(),
+                regions: decode(message.regions.optional().unwrap_or_default(), "region handle set")?,
             };
             let answer = ambassador.call(values::request(service, sent)?)?;
             if !values::is_done(service, &answer) {

@@ -9,9 +9,10 @@ use microrti_client::proto::call_response::CallResponse as Answer;
 use microrti_client::proto::callback_request::CallbackRequest as Callback;
 use microrti_client::proto::{
     AttributeHandle, AttributeHandleValue, AttributeHandleValueMap, CallRequest, CallResponse,
-    CallbackRequest, InteractionClassHandle, LogicalTime, ObjectInstanceHandle, ParameterHandle,
-    ParameterHandleValue, ParameterHandleValueMap, SendInteractionRequest, SendInteractionWithTimeRequest,
-    UpdateAttributeValuesRequest, UpdateAttributeValuesWithTimeRequest,
+    CallbackRequest, ConveyedRegionSet, InteractionClassHandle, LogicalTime, ObjectInstanceHandle,
+    ParameterHandle, ParameterHandleValue, ParameterHandleValueMap, RegionHandleSet, SendInteractionRequest,
+    SendInteractionWithRegionsAndTimeRequest, SendInteractionWithRegionsRequest,
+    SendInteractionWithTimeRequest, UpdateAttributeValuesRequest, UpdateAttributeValuesWithTimeRequest,
 };
 use microrti_client::{RtiError, RtiResult};
 use prost::bytes::Bytes;
@@ -23,6 +24,8 @@ const UPDATE_ATTRIBUTE_VALUES: i32 = 62;
 const UPDATE_ATTRIBUTE_VALUES_WITH_TIME: i32 = 63;
 const SEND_INTERACTION: i32 = 64;
 const SEND_INTERACTION_WITH_TIME: i32 = 65;
+const SEND_INTERACTION_WITH_REGIONS: i32 = 121;
+const SEND_INTERACTION_WITH_REGIONS_AND_TIME: i32 = 122;
 
 // The numbers of alternatives of `CallbackRequest`.
 const REFLECT_ATTRIBUTE_VALUES: i32 = 31;
@@ -38,6 +41,8 @@ pub struct Sent<'a, V> {
     pub tag: &'a [u8],
     /// Of the services that have one.
     pub time: &'a [u8],
+    /// Of the services that have some.
+    pub regions: RegionHandleSet,
 }
 
 /// The octets of a request, which outlive the call: the small ones side by side in one allocation, each large
@@ -123,6 +128,23 @@ where
                 time: Some(LogicalTime { data: copies.next(sent.time) }),
             })
         }
+        SEND_INTERACTION_WITH_REGIONS => {
+            Service::SendInteractionWithRegionsRequest(SendInteractionWithRegionsRequest {
+                interaction_class: Some(InteractionClassHandle { data: copies.next(sent.subject) }),
+                parameter_values: Some(copies.parameters(sent.values)),
+                regions: Some(sent.regions),
+                user_supplied_tag: copies.next(sent.tag),
+            })
+        }
+        SEND_INTERACTION_WITH_REGIONS_AND_TIME => {
+            Service::SendInteractionWithRegionsAndTimeRequest(SendInteractionWithRegionsAndTimeRequest {
+                interaction_class: Some(InteractionClassHandle { data: copies.next(sent.subject) }),
+                parameter_values: Some(copies.parameters(sent.values)),
+                regions: Some(sent.regions),
+                user_supplied_tag: copies.next(sent.tag),
+                time: Some(LogicalTime { data: copies.next(sent.time) }),
+            })
+        }
         other => return Err(RtiError::internal(format!("the service {other} sends no values"))),
     };
     Ok(CallRequest { call_request: Some(request) })
@@ -135,6 +157,7 @@ pub fn is_done(service: i32, answer: &CallResponse) -> bool {
         (service, &answer.call_response),
         (UPDATE_ATTRIBUTE_VALUES, Some(Answer::UpdateAttributeValuesResponse(_)))
             | (SEND_INTERACTION, Some(Answer::SendInteractionResponse(_)))
+            | (SEND_INTERACTION_WITH_REGIONS, Some(Answer::SendInteractionWithRegionsResponse(_)))
     )
 }
 
@@ -148,6 +171,7 @@ pub struct Received<'a> {
     pub tag: &'a [u8],
     pub transportation: Option<&'a [u8]>,
     pub producer: Option<&'a [u8]>,
+    pub regions: Option<&'a ConveyedRegionSet>,
     pub timed: Timed<'a>,
 }
 
@@ -212,6 +236,7 @@ macro_rules! received {
             tag: &$message.user_supplied_tag,
             transportation: data!($message.transportation_type),
             producer: data!($message.producing_federate),
+            regions: $message.optional_sent_regions.as_ref(),
             timed: $timed,
         }
     };
@@ -231,21 +256,20 @@ macro_rules! timed {
 impl<'a> Received<'a> {
     /// The callback, if it is one of these.
     pub fn of(request: &'a CallbackRequest) -> Option<Self> {
-        // The regions they carry are for the path of the messages.
         Some(match request.callback_request.as_ref()? {
-            Callback::ReflectAttributeValues(it) if it.optional_sent_regions.is_none() => {
+            Callback::ReflectAttributeValues(it) => {
                 let values = Values::attributes(&it.attribute_values);
                 received!(REFLECT_ATTRIBUTE_VALUES, it, object_instance, values, Timed::default())
             }
-            Callback::ReflectAttributeValuesWithTime(it) if it.optional_sent_regions.is_none() => {
+            Callback::ReflectAttributeValuesWithTime(it) => {
                 let values = Values::attributes(&it.attribute_values);
                 received!(REFLECT_ATTRIBUTE_VALUES_WITH_TIME, it, object_instance, values, timed!(it))
             }
-            Callback::ReceiveInteraction(it) if it.optional_sent_regions.is_none() => {
+            Callback::ReceiveInteraction(it) => {
                 let values = Values::parameters(&it.parameter_values);
                 received!(RECEIVE_INTERACTION, it, interaction_class, values, Timed::default())
             }
-            Callback::ReceiveInteractionWithTime(it) if it.optional_sent_regions.is_none() => {
+            Callback::ReceiveInteractionWithTime(it) => {
                 let values = Values::parameters(&it.parameter_values);
                 received!(RECEIVE_INTERACTION_WITH_TIME, it, interaction_class, values, timed!(it))
             }
@@ -261,11 +285,13 @@ mod tests {
     use super::*;
 
     const LARGE: usize = LENT_FROM;
-    const SERVICES: [i32; 4] = [
+    const SERVICES: &[i32] = &[
         UPDATE_ATTRIBUTE_VALUES,
         UPDATE_ATTRIBUTE_VALUES_WITH_TIME,
         SEND_INTERACTION,
         SEND_INTERACTION_WITH_TIME,
+        SEND_INTERACTION_WITH_REGIONS,
+        SEND_INTERACTION_WITH_REGIONS_AND_TIME,
     ];
 
     fn sent<'a>(
@@ -274,7 +300,7 @@ mod tests {
         tag: &'a [u8],
     ) -> Sent<'a, impl Iterator<Item = (&'a [u8], &'a [u8])> + Clone> {
         let values = values.iter().map(|(handle, value)| (&handle[..], &value[..]));
-        Sent { subject, values, tag, time: b"time" }
+        Sent { subject, values, tag, time: b"time", regions: RegionHandleSet::default() }
     }
 
     /// The number of the field a message with one alternative begins with.
@@ -292,7 +318,7 @@ mod tests {
 
     #[test]
     fn the_numbers_are_those_of_the_messages() {
-        for service in SERVICES {
+        for &service in SERVICES {
             assert_eq!(number(&request(service, sent(b"c", &[], b"")).unwrap()), service);
         }
         for callback in [

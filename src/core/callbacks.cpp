@@ -33,6 +33,11 @@ namespace microrti
          {
             return octets.data == nullptr ? nullptr : times.decode(Octets(octets));
          }
+
+         RegionHandleSet regionsAt(mrti_bytes octets)
+         {
+            return octets.data == nullptr ? RegionHandleSet() : readConveyedRegions(Reader(Octets(octets)));
+         }
       }
 
       // Every alternative of CallbackRequest to its method of the federate ambassador. A field that is absent
@@ -1277,8 +1282,9 @@ namespace microrti
                receive(userSuppliedTag, Octets(message.tag));
                auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
                auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               RegionHandleSet const optionalSentRegions = regionsAt(message.regions);
                receiver.reflectAttributeValues(objectInstance, attributeValues, userSuppliedTag, transportationType,
-                  producingFederate, nullptr);
+                  producingFederate, message.regions.data == nullptr ? nullptr : &optionalSentRegions);
                break;
             }
             case 32: { // ReflectAttributeValuesWithTime (6.11)
@@ -1288,13 +1294,14 @@ namespace microrti
                receive(userSuppliedTag, Octets(message.tag));
                auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
                auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               RegionHandleSet const optionalSentRegions = regionsAt(message.regions);
                std::unique_ptr<LogicalTime> const time = timeAt(times, message.time);
                OrderType const sentOrderType = orderType(received.sent_order);
                OrderType const receivedOrderType = orderType(received.received_order);
                auto const optionalRetraction = handleAt<MessageRetractionHandle>(received.retraction);
                receiver.reflectAttributeValues(objectInstance, attributeValues, userSuppliedTag, transportationType,
-                  producingFederate, nullptr, given(time), sentOrderType, receivedOrderType,
-                  optionalRetraction.isValid() ? &optionalRetraction : nullptr);
+                  producingFederate, message.regions.data == nullptr ? nullptr : &optionalSentRegions, given(time),
+                  sentOrderType, receivedOrderType, optionalRetraction.isValid() ? &optionalRetraction : nullptr);
                break;
             }
             case 33: { // ReceiveInteraction (6.13)
@@ -1304,8 +1311,9 @@ namespace microrti
                receive(userSuppliedTag, Octets(message.tag));
                auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
                auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               RegionHandleSet const optionalSentRegions = regionsAt(message.regions);
                receiver.receiveInteraction(interactionClass, parameterValues, userSuppliedTag, transportationType,
-                  producingFederate, nullptr);
+                  producingFederate, message.regions.data == nullptr ? nullptr : &optionalSentRegions);
                break;
             }
             case 34: { // ReceiveInteractionWithTime (6.13)
@@ -1315,13 +1323,14 @@ namespace microrti
                receive(userSuppliedTag, Octets(message.tag));
                auto const transportationType = handleAt<TransportationTypeHandle>(received.transportation);
                auto const producingFederate = handleAt<FederateHandle>(received.producer);
+               RegionHandleSet const optionalSentRegions = regionsAt(message.regions);
                std::unique_ptr<LogicalTime> const time = timeAt(times, message.time);
                OrderType const sentOrderType = orderType(received.sent_order);
                OrderType const receivedOrderType = orderType(received.received_order);
                auto const optionalRetraction = handleAt<MessageRetractionHandle>(received.retraction);
                receiver.receiveInteraction(interactionClass, parameterValues, userSuppliedTag, transportationType,
-                  producingFederate, nullptr, given(time), sentOrderType, receivedOrderType,
-                  optionalRetraction.isValid() ? &optionalRetraction : nullptr);
+                  producingFederate, message.regions.data == nullptr ? nullptr : &optionalSentRegions, given(time),
+                  sentOrderType, receivedOrderType, optionalRetraction.isValid() ? &optionalRetraction : nullptr);
                break;
             }
             default:
