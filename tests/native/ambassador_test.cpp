@@ -602,7 +602,8 @@ TEST_CASE("a service with values that is asked for wrongly does not reach the RT
    }
    CHECK(mrti_send(rti.id, sendInteraction, nullptr, response, failure) == MRTI_FAILED);
    CHECK(failure.text() == "RTIinternalError\nthe message is missing");
-   mrti_message const wrong{nothing, nullptr, 0, nothing, nothing, lend("regions")};
+   std::string const regions = "regions";
+   mrti_message const wrong{nothing, nullptr, 0, nothing, nothing, lend(regions)};
    CHECK(mrti_send(rti.id, sendInteraction, &wrong, response, failure) == MRTI_FAILED);
    CHECK(failure.name() == "RTIinternalError");
    CHECK(failure.text().find("region handle set") != std::string::npos);
