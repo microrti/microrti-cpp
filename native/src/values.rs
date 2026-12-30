@@ -1,4 +1,5 @@
-//! The services and callbacks that carry values, without a message in between.
+//! The services and callbacks a federate uses most, without a message in between: those that carry values, and the
+//! advance of time.
 //!
 //! The client takes and gives messages as structures whose octets are [`Bytes`]. What the C++ side sends is put in
 //! such a structure from its slices, and what the RTI sends is read from it where it is: nothing is serialized
@@ -9,10 +10,12 @@ use microrti_client::proto::call_response::CallResponse as Answer;
 use microrti_client::proto::callback_request::CallbackRequest as Callback;
 use microrti_client::proto::{
     AttributeHandle, AttributeHandleValue, AttributeHandleValueMap, CallRequest, CallResponse,
-    CallbackRequest, ConveyedRegionSet, InteractionClassHandle, LogicalTime, ObjectInstanceHandle,
-    ParameterHandle, ParameterHandleValue, ParameterHandleValueMap, RegionHandleSet, SendInteractionRequest,
+    CallbackRequest, ConveyedRegionSet, FlushQueueRequestRequest, InteractionClassHandle, LogicalTime,
+    NextMessageRequestAvailableRequest, NextMessageRequestRequest, ObjectInstanceHandle, ParameterHandle,
+    ParameterHandleValue, ParameterHandleValueMap, RegionHandleSet, SendInteractionRequest,
     SendInteractionWithRegionsAndTimeRequest, SendInteractionWithRegionsRequest,
-    SendInteractionWithTimeRequest, UpdateAttributeValuesRequest, UpdateAttributeValuesWithTimeRequest,
+    SendInteractionWithTimeRequest, TimeAdvanceRequestAvailableRequest, TimeAdvanceRequestRequest,
+    UpdateAttributeValuesRequest, UpdateAttributeValuesWithTimeRequest,
 };
 use microrti_client::{RtiError, RtiResult};
 use prost::bytes::Bytes;
@@ -24,6 +27,11 @@ const UPDATE_ATTRIBUTE_VALUES: i32 = 62;
 const UPDATE_ATTRIBUTE_VALUES_WITH_TIME: i32 = 63;
 const SEND_INTERACTION: i32 = 64;
 const SEND_INTERACTION_WITH_TIME: i32 = 65;
+const TIME_ADVANCE_REQUEST: i32 = 93;
+const TIME_ADVANCE_REQUEST_AVAILABLE: i32 = 94;
+const NEXT_MESSAGE_REQUEST: i32 = 95;
+const NEXT_MESSAGE_REQUEST_AVAILABLE: i32 = 96;
+const FLUSH_QUEUE_REQUEST: i32 = 97;
 const SEND_INTERACTION_WITH_REGIONS: i32 = 121;
 const SEND_INTERACTION_WITH_REGIONS_AND_TIME: i32 = 122;
 
@@ -32,16 +40,15 @@ const REFLECT_ATTRIBUTE_VALUES: i32 = 31;
 const REFLECT_ATTRIBUTE_VALUES_WITH_TIME: i32 = 32;
 const RECEIVE_INTERACTION: i32 = 33;
 const RECEIVE_INTERACTION_WITH_TIME: i32 = 34;
+const TIME_ADVANCE_GRANT: i32 = 61;
 
-/// What a service sends. The values are pairs of a handle and its value.
+/// What a service sends, as far as it has it. The values are pairs of a handle and its value.
 pub struct Sent<'a, V> {
     /// The object instance or the interaction class.
     pub subject: &'a [u8],
     pub values: V,
     pub tag: &'a [u8],
-    /// Of the services that have one.
     pub time: &'a [u8],
-    /// Of the services that have some.
     pub regions: RegionHandleSet,
 }
 
@@ -98,10 +105,41 @@ pub fn request<'a, V>(service: i32, sent: Sent<'a, V>) -> RtiResult<CallRequest>
 where
     V: Iterator<Item = (&'a [u8], &'a [u8])> + Clone,
 {
+    let request = advance(service, sent.time).or_else(|| with_values(service, sent));
+    let missing = || RtiError::internal(format!("the service {service} takes a message"));
+    Ok(CallRequest { call_request: Some(request.ok_or_else(missing)?) })
+}
+
+/// The request of a service that asks for an advance of time.
+fn advance(service: i32, time: &[u8]) -> Option<Service> {
+    let time = || Some(LogicalTime { data: Bytes::copy_from_slice(time) });
+    Some(match service {
+        TIME_ADVANCE_REQUEST => {
+            Service::TimeAdvanceRequestRequest(TimeAdvanceRequestRequest { time: time() })
+        }
+        TIME_ADVANCE_REQUEST_AVAILABLE => {
+            Service::TimeAdvanceRequestAvailableRequest(TimeAdvanceRequestAvailableRequest { time: time() })
+        }
+        NEXT_MESSAGE_REQUEST => {
+            Service::NextMessageRequestRequest(NextMessageRequestRequest { time: time() })
+        }
+        NEXT_MESSAGE_REQUEST_AVAILABLE => {
+            Service::NextMessageRequestAvailableRequest(NextMessageRequestAvailableRequest { time: time() })
+        }
+        FLUSH_QUEUE_REQUEST => Service::FlushQueueRequestRequest(FlushQueueRequestRequest { time: time() }),
+        _ => return None,
+    })
+}
+
+/// The request of a service that sends values.
+fn with_values<'a, V>(service: i32, sent: Sent<'a, V>) -> Option<Service>
+where
+    V: Iterator<Item = (&'a [u8], &'a [u8])> + Clone,
+{
     let values = sent.values.clone().flat_map(|(handle, value)| [handle, value]);
     let mut copies = Copies::of([sent.subject].into_iter().chain(values).chain([sent.tag, sent.time]));
     // The fields take their octets in the order of `Copies::of`.
-    let request = match service {
+    Some(match service {
         UPDATE_ATTRIBUTE_VALUES => Service::UpdateAttributeValuesRequest(UpdateAttributeValuesRequest {
             object_instance: Some(ObjectInstanceHandle { data: copies.next(sent.subject) }),
             attribute_values: Some(copies.attributes(sent.values)),
@@ -145,9 +183,8 @@ where
                 time: Some(LogicalTime { data: copies.next(sent.time) }),
             })
         }
-        other => return Err(RtiError::internal(format!("the service {other} sends no values"))),
-    };
-    Ok(CallRequest { call_request: Some(request) })
+        _ => return None,
+    })
 }
 
 /// Whether the answer to one of these services says no more than that the RTI has done it. That to a service with
@@ -157,11 +194,16 @@ pub fn is_done(service: i32, answer: &CallResponse) -> bool {
         (service, &answer.call_response),
         (UPDATE_ATTRIBUTE_VALUES, Some(Answer::UpdateAttributeValuesResponse(_)))
             | (SEND_INTERACTION, Some(Answer::SendInteractionResponse(_)))
+            | (TIME_ADVANCE_REQUEST, Some(Answer::TimeAdvanceRequestResponse(_)))
+            | (TIME_ADVANCE_REQUEST_AVAILABLE, Some(Answer::TimeAdvanceRequestAvailableResponse(_)))
+            | (NEXT_MESSAGE_REQUEST, Some(Answer::NextMessageRequestResponse(_)))
+            | (NEXT_MESSAGE_REQUEST_AVAILABLE, Some(Answer::NextMessageRequestAvailableResponse(_)))
+            | (FLUSH_QUEUE_REQUEST, Some(Answer::FlushQueueRequestResponse(_)))
             | (SEND_INTERACTION_WITH_REGIONS, Some(Answer::SendInteractionWithRegionsResponse(_)))
     )
 }
 
-/// A callback that carries values, read where it is. A handle that is absent is `None`.
+/// One of these callbacks, read where it is. What is absent is `None`.
 pub struct Received<'a> {
     /// The number of the callback.
     pub callback: i32,
@@ -226,7 +268,7 @@ impl<'a> Values<'a> {
     }
 }
 
-/// The parts that the messages of these callbacks all have, and then those of `timed`.
+/// The parts that the messages of the callbacks with values all have, and then those of `timed`.
 macro_rules! received {
     ($callback:expr, $message:ident, $subject:ident, $values:expr, $timed:expr) => {
         Received {
@@ -273,6 +315,16 @@ impl<'a> Received<'a> {
                 let values = Values::parameters(&it.parameter_values);
                 received!(RECEIVE_INTERACTION_WITH_TIME, it, interaction_class, values, timed!(it))
             }
+            Callback::TimeAdvanceGrant(it) => Received {
+                callback: TIME_ADVANCE_GRANT,
+                subject: None,
+                values: Values::Parameters(&[]),
+                tag: &[],
+                transportation: None,
+                producer: None,
+                regions: None,
+                timed: Timed { time: data!(it.time), ..Timed::default() },
+            },
             _ => return None,
         })
     }
@@ -290,6 +342,11 @@ mod tests {
         UPDATE_ATTRIBUTE_VALUES_WITH_TIME,
         SEND_INTERACTION,
         SEND_INTERACTION_WITH_TIME,
+        TIME_ADVANCE_REQUEST,
+        TIME_ADVANCE_REQUEST_AVAILABLE,
+        NEXT_MESSAGE_REQUEST,
+        NEXT_MESSAGE_REQUEST_AVAILABLE,
+        FLUSH_QUEUE_REQUEST,
         SEND_INTERACTION_WITH_REGIONS,
         SEND_INTERACTION_WITH_REGIONS_AND_TIME,
     ];
@@ -326,6 +383,7 @@ mod tests {
             Callback::ReflectAttributeValuesWithTime(Default::default()),
             Callback::ReceiveInteraction(Default::default()),
             Callback::ReceiveInteractionWithTime(Default::default()),
+            Callback::TimeAdvanceGrant(Default::default()),
         ] {
             let message = CallbackRequest { callback_request: Some(callback) };
             assert_eq!(Received::of(&message).unwrap().callback, number(&message));
@@ -333,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn a_service_without_values_is_refused() {
+    fn another_service_is_refused() {
         for service in (-1..200).filter(|service| !SERVICES.contains(service)) {
             assert!(request(service, sent(b"c", &[], b"")).is_err(), "{service}");
         }

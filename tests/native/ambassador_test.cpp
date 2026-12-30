@@ -598,7 +598,7 @@ TEST_CASE("a service with values that is asked for wrongly does not reach the RT
    mrti_message const message{};
    for (int32_t const service : {0, -1, 1, 38, 1000}) {
       CHECK(mrti_send(rti.id, service, &message, response, failure) == MRTI_FAILED);
-      CHECK(failure.text() == "RTIinternalError\nthe service " + std::to_string(service) + " sends no values");
+      CHECK(failure.text() == "RTIinternalError\nthe service " + std::to_string(service) + " takes a message");
    }
    CHECK(mrti_send(rti.id, sendInteraction, nullptr, response, failure) == MRTI_FAILED);
    CHECK(failure.text() == "RTIinternalError\nthe message is missing");

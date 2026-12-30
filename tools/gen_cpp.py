@@ -317,9 +317,12 @@ SENT_WITHOUT_MESSAGE = {
     "UpdateAttributeValuesRequest", "UpdateAttributeValuesWithTimeRequest",
     "SendInteractionRequest", "SendInteractionWithTimeRequest",
     "SendInteractionWithRegionsRequest", "SendInteractionWithRegionsAndTimeRequest",
+    "TimeAdvanceRequestRequest", "TimeAdvanceRequestAvailableRequest",
+    "NextMessageRequestRequest", "NextMessageRequestAvailableRequest", "FlushQueueRequestRequest",
 }  # fmt: skip
 RECEIVED_WITHOUT_MESSAGE = {
     "ReflectAttributeValues", "ReflectAttributeValuesWithTime", "ReceiveInteraction", "ReceiveInteractionWithTime",
+    "TimeAdvanceGrant",
 }  # fmt: skip
 
 # Parameters of callbacks whose field has another name.
@@ -458,6 +461,11 @@ def sending(method, inputs, request, numbers):
         if role is None or role in parts:
             fail("%s: no place for %s among what mrti_send takes" % (method.signature(), parameter.name))
         parts[role] = parameter.name
+    response = request[: -len("Request")] + "Response"
+    call = "send(%d, message, %d, raised)" % (number, numbers["CallResponse"][response])
+    if set(parts) == {"time"}:
+        return ["VariableLengthData const encodedTime = encoded(%s);" % parts["time"],
+                "mrti_message const message = timeAlone(octetsOf(encodedTime));"], call  # fmt: skip
     if set(parts) - {"time", "regions"} != {"subject", "values", "tag"}:
         fail("%s lacks what mrti_send takes" % method.signature())
     out = ["LentValues const values(%s);" % parts["values"]]
@@ -469,8 +477,7 @@ def sending(method, inputs, request, numbers):
         out += ["Writer regionHandles;", "writeHandles(regionHandles, %s);" % parts["regions"]]
         given += ([] if "time" in parts else ["Octets()"]) + ["regionHandles.content()"]
     out += wrap("mrti_message const message = values.with(", given, "   ", ");")
-    response = request[: -len("Request")] + "Response"
-    return out, "send(%d, message, %d, raised)" % (number, numbers["CallResponse"][response])
+    return out, call
 
 
 def exchange(method, variant, messages, numbers, indent):
@@ -836,7 +843,7 @@ def generate_callbacks(messages, oneofs, methods, clauses):
     lines += received
     lines += [
         "            default:",
-        '               throw WireError("the callback " + std::to_string(received.callback) + " carries no values");',
+        '               throw WireError("the callback " + std::to_string(received.callback) + " comes as a message");',
         "         }",
         "      }",
         "",

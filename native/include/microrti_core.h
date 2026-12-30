@@ -13,8 +13,8 @@
  * to copy to put the message together. A message in one piece is as good as any other. In those the core gives,
  * a value is never cut, and one of 4096 octets or more is a piece of its own, at any address.
  *
- * The services and the callbacks that carry values, which a federate uses most, cross without a message: a
- * structure points to the octets where they are, and whoever is called copies what it keeps.
+ * What a federate uses most crosses without a message: the services and the callbacks that carry values, and the
+ * advance of time. A structure points to the octets where they are, and whoever is called copies what it keeps.
  *
  * Every function that returns int32_t returns MRTI_OK, or MRTI_FAILED with the failure in its last
  * argument: the name of a standard exception, a line feed, the details. A panic of the core is such a
@@ -165,7 +165,8 @@ typedef struct mrti_pair {
    mrti_bytes value;
 } mrti_pair;
 
-/* What a service or a callback with values carries. Null octets are the same as none here. */
+/* What a service or a callback carries, without a message. Null octets are the same as none here. The advance of time
+ * has no more than the time. */
 typedef struct mrti_message {
    mrti_bytes subject;      /* the handle of the object instance or of the interaction class */
    mrti_pair const* values; /* `count` of them */
@@ -175,7 +176,7 @@ typedef struct mrti_message {
    mrti_bytes regions; /* a serialized RegionHandleSet, of the services that have one; ConveyedRegionSet, received */
 } mrti_message;
 
-/* A callback with values. A time or regions that are null are some the RTI did not send. */
+/* A callback without a message. A time or regions that are null are some the RTI did not send. */
 typedef struct mrti_received {
    int32_t callback; /* the number of its alternative in CallbackRequest */
    mrti_message message;
@@ -186,7 +187,7 @@ typedef struct mrti_received {
    mrti_bytes retraction;
 } mrti_received;
 
-/* Delivers one callback with values: Reflect Attribute Values or Receive Interaction.
+/* Delivers one callback without a message: Reflect Attribute Values, Receive Interaction or Time Advance Grant.
  * Everything `received` points to is lent until this function returns; a value may be at any address. The rest is as
  * for mrti_deliver. */
 typedef void (*mrti_receive)(void* context, mrti_received const* received, mrti_bytes time_name,
@@ -270,9 +271,10 @@ int32_t mrti_within_callback(int64_t ambassador, int32_t* within, mrti_buffer* f
  * is not a failure: it is the alternative ExceptionData of the CallResponse. */
 int32_t mrti_call(int64_t ambassador, mrti_bytes const* request, size_t pieces, mrti_buffer* response,
                   mrti_buffer* failure);
-/* The same exchange for a service that sends values: Update Attribute Values (6.10), Send Interaction (6.12) and Send
- * Interaction With Regions (9.12), with and without time. `service` is the number of its alternative in CallRequest.
- * Nothing refers to the octets of `message` once the function has returned.
+/* The same exchange without a message, for Update Attribute Values (6.10), Send Interaction (6.12) and Send
+ * Interaction With Regions (9.12), with and without time, and for the five services that ask for an advance of time
+ * (8.8 to 8.12). `service` is the number of its alternative in CallRequest. Nothing refers to the octets of `message`
+ * once the function has returned.
  * `response` stays empty when the RTI has done what it was asked and has no more to say; anything else, an exception
  * or a retraction handle, is the CallResponse, as mrti_call gives it. */
 int32_t mrti_send(int64_t ambassador, int32_t service, mrti_message const* message, mrti_buffer* response,

@@ -45,7 +45,7 @@ namespace microrti
       // Invokes the method of the federate ambassador for one alternative of CallbackRequest (generated).
       void dispatch(rti1516_2025::FederateAmbassador& receiver, CallbackTimes& times, int alternative, Reader r);
 
-      // The same for a callback with values, which comes without a message (generated).
+      // The same for a callback that comes without a message (generated).
       void dispatch(rti1516_2025::FederateAmbassador& receiver, CallbackTimes& times, mrti_received const& received);
 
       // The method of the federate ambassador for one alternative (generated); empty for a number that is none.

@@ -1,6 +1,6 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 //
-// The services and the callbacks that carry values have two paths across the interface of the core: without a
+// The services and the callbacks a federate uses most have two paths across the interface of the core: without a
 // message, the one of the library, and as a message, like every other. On both the RTI gets the same request and the
 // federate the same callback, whatever they hold and whatever goes wrong.
 
@@ -30,9 +30,13 @@ namespace
    std::vector<std::string> const SENT = {"UpdateAttributeValuesRequest", "UpdateAttributeValuesWithTimeRequest",
                                           "SendInteractionRequest", "SendInteractionWithTimeRequest",
                                           "SendInteractionWithRegionsRequest",
-                                          "SendInteractionWithRegionsAndTimeRequest"};
+                                          "SendInteractionWithRegionsAndTimeRequest",
+                                          "TimeAdvanceRequestRequest", "TimeAdvanceRequestAvailableRequest",
+                                          "NextMessageRequestRequest", "NextMessageRequestAvailableRequest",
+                                          "FlushQueueRequestRequest"};
    std::vector<std::string> const RECEIVED = {"ReflectAttributeValues", "ReflectAttributeValuesWithTime",
-                                              "ReceiveInteraction", "ReceiveInteractionWithTime"};
+                                              "ReceiveInteraction", "ReceiveInteractionWithTime",
+                                              "TimeAdvanceGrant"};
 
    // ---- Callbacks ----
 
@@ -155,7 +159,7 @@ namespace
    }
 }
 
-TEST_CASE("a callback with values is the same on both paths")
+TEST_CASE("a callback is the same on both paths")
 {
    Side direct(false);
    Side messages(true);
@@ -193,7 +197,7 @@ TEST_CASE("a callback with values is the same on both paths")
    }
 }
 
-TEST_CASE("what a callback with values throws is told in the same way on both paths")
+TEST_CASE("what a callback throws is told in the same way on both paths")
 {
    Side direct(false);
    Side messages(true);
@@ -222,12 +226,12 @@ TEST_CASE("what a callback with values throws is told in the same way on both pa
    }
 }
 
-TEST_CASE("a callback that carries no values is refused without a message")
+TEST_CASE("a callback that comes as a message is refused without one")
 {
    Recorder recorder;
    CallbackTimes times;
    mrti_received received{};
-   received.callback = 61;
+   received.callback = 1;
    CHECK_THROWS_AS(dispatch(recorder, times, received), WireError);
    CHECK(recorder.calls.empty());
 }
@@ -382,7 +386,7 @@ namespace
    }
 }
 
-TEST_CASE("a service that sends values makes the same request on both paths")
+TEST_CASE("a service makes the same request on both paths")
 {
    NullFederateAmbassador federate;
    Mock mock;
@@ -401,7 +405,7 @@ TEST_CASE("a service that sends values makes the same request on both paths")
    }
 }
 
-TEST_CASE("the answer to a service that sends values is the same on both paths")
+TEST_CASE("the answer to a service is the same on both paths")
 {
    std::vector<std::string> const names = {
 #define NAME_OF(Name) #Name,

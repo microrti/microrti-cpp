@@ -1333,8 +1333,13 @@ namespace microrti
                   sentOrderType, receivedOrderType, optionalRetraction.isValid() ? &optionalRetraction : nullptr);
                break;
             }
+            case 61: { // TimeAdvanceGrant (8.14)
+               std::unique_ptr<LogicalTime> const time = timeAt(times, message.time);
+               receiver.timeAdvanceGrant(given(time));
+               break;
+            }
             default:
-               throw WireError("the callback " + std::to_string(received.callback) + " carries no values");
+               throw WireError("the callback " + std::to_string(received.callback) + " comes as a message");
          }
       }
 

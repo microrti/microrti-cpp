@@ -1238,11 +1238,9 @@ namespace microrti
             ExceptionId::RequestForTimeRegulationPending, ExceptionId::RequestForTimeConstrainedPending,
             ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress, ExceptionId::FederateNotExecutionMember,
             ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(93);
-         writeTime(request, 1, time);
-         request.end(message);
-         exchange(request, 94, raised);
+         VariableLengthData const encodedTime = encoded(time);
+         mrti_message const message = timeAlone(octetsOf(encodedTime));
+         send(93, message, 94, raised);
       }
 
       // Time Advance Request Available service (8.9); wire message TimeAdvanceRequestAvailableRequest.
@@ -1253,11 +1251,9 @@ namespace microrti
             ExceptionId::RequestForTimeRegulationPending, ExceptionId::RequestForTimeConstrainedPending,
             ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress, ExceptionId::FederateNotExecutionMember,
             ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(94);
-         writeTime(request, 1, time);
-         request.end(message);
-         exchange(request, 95, raised);
+         VariableLengthData const encodedTime = encoded(time);
+         mrti_message const message = timeAlone(octetsOf(encodedTime));
+         send(94, message, 95, raised);
       }
 
       // Next Message Request service (8.10); wire message NextMessageRequestRequest.
@@ -1268,11 +1264,9 @@ namespace microrti
             ExceptionId::RequestForTimeRegulationPending, ExceptionId::RequestForTimeConstrainedPending,
             ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress, ExceptionId::FederateNotExecutionMember,
             ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(95);
-         writeTime(request, 1, time);
-         request.end(message);
-         exchange(request, 96, raised);
+         VariableLengthData const encodedTime = encoded(time);
+         mrti_message const message = timeAlone(octetsOf(encodedTime));
+         send(95, message, 96, raised);
       }
 
       // Next Message Request Available service (8.11); wire message NextMessageRequestAvailableRequest.
@@ -1283,11 +1277,9 @@ namespace microrti
             ExceptionId::RequestForTimeRegulationPending, ExceptionId::RequestForTimeConstrainedPending,
             ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress, ExceptionId::FederateNotExecutionMember,
             ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(96);
-         writeTime(request, 1, time);
-         request.end(message);
-         exchange(request, 97, raised);
+         VariableLengthData const encodedTime = encoded(time);
+         mrti_message const message = timeAlone(octetsOf(encodedTime));
+         send(96, message, 97, raised);
       }
 
       // Flush Queue Request service (8.12); wire message FlushQueueRequestRequest.
@@ -1298,11 +1290,9 @@ namespace microrti
             ExceptionId::RequestForTimeRegulationPending, ExceptionId::RequestForTimeConstrainedPending,
             ExceptionId::SaveInProgress, ExceptionId::RestoreInProgress, ExceptionId::FederateNotExecutionMember,
             ExceptionId::NotConnected, ExceptionId::RTIinternalError};
-         Writer request;
-         std::size_t const message = request.begin(97);
-         writeTime(request, 1, time);
-         request.end(message);
-         exchange(request, 98, raised);
+         VariableLengthData const encodedTime = encoded(time);
+         mrti_message const message = timeAlone(octetsOf(encodedTime));
+         send(97, message, 98, raised);
       }
 
       // Enable Asynchronous Delivery service (8.15); wire message EnableAsynchronousDeliveryRequest.

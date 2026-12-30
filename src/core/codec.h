@@ -115,6 +115,14 @@ namespace microrti
          std::vector<mrti_pair> _many;
       };
 
+      // What a service that takes nothing but a time gives the core.
+      inline mrti_message timeAlone(Octets time)
+      {
+         mrti_message message{};
+         message.time = mrti_bytes{time.data, time.size};
+         return message;
+      }
+
       void writeRegionPairs(Writer& writer, int field,
                             rti1516_2025::AttributeHandleSetRegionHandleSetPairVector const& pairs);
 
