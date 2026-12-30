@@ -24,7 +24,7 @@ cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DMICRORTI_WERROR=ON -DBUILD_S
 for configuration in $configurations; do
   cmake --build "$build" --config "$configuration" --parallel "${JOBS:-4}"
   # Without a server: the CI runs the tests of the network, on every one of these systems but musl.
-  MAY_SKIP="test_core_network test_core_exit_*" \
+  MAY_SKIP="test_core_network test_core_exit_* test_core_unload_*_network_*" \
     .github/run-tests.sh "$build" -C "$configuration" --parallel "${JOBS:-4}"
   cmake --install "$build" --config "$configuration" --prefix "dist/$name" --strip
 done
