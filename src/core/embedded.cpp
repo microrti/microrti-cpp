@@ -67,6 +67,7 @@ namespace microrti
 
    EmbeddedRti::EmbeddedRti(Settings const& settings) : _rti(0)
    {
+      checkVersion();
       CoreBuffer failure;
       std::string const password = toUtf8(settings._password);
       check(mrti_embedded_new(settings._hasPassword ? lend(password) : notGiven(), settings._tickPeriod, &_rti,
@@ -78,6 +79,7 @@ namespace microrti
 
    EmbeddedRti EmbeddedRti::shared()
    {
+      checkVersion();
       CoreBuffer failure;
       std::int64_t rti = 0;
       check(mrti_embedded_shared(&rti, failure.out()), failure);

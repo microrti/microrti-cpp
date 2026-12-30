@@ -41,6 +41,8 @@ without having run it.
 * **The boundary is C and octets.** Only `native/include/microrti_core.h` crosses; a change to it raises
   `MRTI_ABI_VERSION`. An ambassador is a number, never an address. No C++ exception enters the core, no
   panic leaves it.
+* **What a federate can call without an object of the library calls `checkVersion()` first**, and is in the list of
+  `tests/core/version_test.cpp`.
 * **`unsafe` stays in `native/src/ffi.rs`.** No `unwrap`, `expect` or `panic!` on anything that comes from
   C++ or from the network.
 * **The Rust client keeps the state.** Connect, Disconnect, Join, Resign, Evoke Callback, Evoke Multiple

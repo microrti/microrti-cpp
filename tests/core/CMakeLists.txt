@@ -14,6 +14,12 @@ microrti_add_part_test(test_core_parts PARTS foundation time core SOURCES
 target_link_libraries(test_core_parts PRIVATE microrti_core_c)
 target_compile_definitions(test_core_parts PRIVATE MICRORTI_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
+# test_core_version: the library with the core of another version. The test is that core.
+microrti_add_part_test(test_core_version PARTS foundation time core SOURCES
+   time_library.cpp
+   version_test.cpp)
+target_include_directories(test_core_version SYSTEM PRIVATE "${MICRORTI_NATIVE_DIR}/include")
+
 # test_core: the public API, linked to the three libraries like a federate, on the RTI inside the process.
 microrti_add_api_test(test_core SOURCES
    circle_test.cpp

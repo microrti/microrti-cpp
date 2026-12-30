@@ -103,6 +103,10 @@ namespace microrti
       // Nothing but RTIinternalError.
       void check(std::int32_t outcome, CoreBuffer const& failure);
 
+      // RTIinternalError when the core is that of another version of the library. Whatever a federate can call without
+      // an object of this library calls this before anything else of the core.
+      void checkVersion();
+
       inline mrti_bytes lend(Octets octets)
       {
          // The core takes a null address for "not given".

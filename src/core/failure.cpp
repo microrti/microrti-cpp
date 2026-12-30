@@ -89,5 +89,16 @@ namespace microrti
          static ExceptionId const raised[] = {ExceptionId::RTIinternalError};
          check(outcome, failure, raised);
       }
+
+      void checkVersion()
+      {
+         // On Windows the core is a library of its own, and a process has one, for all the DLLs that need it.
+         std::uint32_t const version = mrti_abi_version();
+         if (version != MRTI_ABI_VERSION) {
+            throw rti1516_2025::RTIinternalError(L"the core of the library is of another version: interface " +
+                                                 std::to_wstring(version) + L" instead of " +
+                                                 std::to_wstring(MRTI_ABI_VERSION));
+         }
+      }
    }
 }

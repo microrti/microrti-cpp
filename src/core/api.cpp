@@ -78,12 +78,7 @@ namespace rti1516_2025
 
    std::unique_ptr<RTIambassador> RTIambassadorFactory::createRTIambassador()
    {
-      if (mrti_abi_version() != MRTI_ABI_VERSION) {
-         // On Windows the core is a library of its own, which may be that of another version.
-         throw RTIinternalError(L"the core of the library is of another version: interface " +
-                                std::to_wstring(mrti_abi_version()) + L" instead of " +
-                                std::to_wstring(MRTI_ABI_VERSION));
-      }
+      checkVersion();
       closeConnectionsAtExit();
       CoreBuffer failure;
       std::int64_t id = 0;
@@ -98,6 +93,7 @@ namespace rti1516_2025
 
    std::wstring rtiVersion()
    {
+      checkVersion();
       CoreBuffer version;
       CoreBuffer failure;
       check(mrti_core_version(version.out(), failure.out()), failure);
