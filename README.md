@@ -23,7 +23,7 @@ Linux, macOS and Windows, on x86-64 and ARM64.
 
 ## Status
 
-Version 0.1.1, on top of the Rust crates 0.8.4 of MicroRTI. The
+Version 0.2.0, on top of the Rust crates 0.8.4 of MicroRTI. The
 [releases](https://github.com/microrti/microrti-cpp/releases) have an archive for each of eight platforms, with the
 headers, the libraries and a CMake package: a program built with them needs no Rust.
 
@@ -228,7 +228,8 @@ In short; every choice, with its clause, its reason and its test, is in
   on Linux with the option `-Wl,--exclude-libs,libmicrorti_core.a`, on macOS with
   `-Wl,-load_hidden,<directory>/libmicrorti_core.a` in the place of that library. Without it, and with the packages of
   0.1.0 and 0.1.1, it shows the functions of the core. On Linux, linked to the program or loaded with `RTLD_GLOBAL`, it
-  gives them to the next one that shows them too; on macOS, to a program that is linked to it.
+  gives them to the next one that shows them too; on macOS, to a program that is linked to it and does not hide its
+  own.
 * On Windows a DLL of the federate may be unloaded with its RTI ambassadors still connected, in static objects: their
   destructors tell the RTI at once that the federate leaves, wait for the callback in progress, and leave the end of
   the threads to the core. To destroy the ambassadors before `FreeLibrary` avoids what is not covered:

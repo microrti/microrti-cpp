@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
 ### Changed
 
 - Updates, interactions, their callbacks and the advance of time no longer go through a serialized message between the

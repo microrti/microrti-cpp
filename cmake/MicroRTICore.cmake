@@ -1,7 +1,8 @@
 # The core written in Rust: a library given by MICRORTI_CORE_LIBRARY (one of a release needs no Rust), or the one
 # cargo builds from native/. Two targets:
 #
-# * MicroRTI::core, the library itself. The installed package has the same one (MicroRTIConfig.cmake.in);
+# * MicroRTI::core, the library itself, or on macOS the option that names a static one and hides its symbols. The
+#   installed package has the same one (MicroRTIConfig.cmake.in);
 # * microrti_core_c, what this project links to: its C interface, and the core with every symbol hidden.
 #
 # Elsewhere than on Windows the core is a static library, whole inside the RTI library, which shows none of its
