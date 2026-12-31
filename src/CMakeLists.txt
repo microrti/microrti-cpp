@@ -93,6 +93,11 @@ if (NOT BUILD_SHARED_LIBS)
    target_link_libraries(microrti_fedtime PUBLIC microrti_rti)
    target_link_libraries(microrti_authorizer PUBLIC microrti_rti)
    target_link_libraries(microrti_rti PUBLIC microrti_fedtime microrti_authorizer)
+   if (UNIX AND NOT APPLE)
+      # For what a federate links, a plug-in for one, by the package as by the sources: the core is in it. With its
+      # functions visible, two plug-ins loaded with RTLD_GLOBAL would both use those of the first, whatever its version.
+      target_link_options(microrti_rti INTERFACE "${MICRORTI_HIDE_CORE}")
+   endif ()
    if (WIN32 AND MICRORTI_TOP_LEVEL)
       # Next to the tests and the examples, whose own directory is the only one where they are sure to find it.
       get_property(_several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

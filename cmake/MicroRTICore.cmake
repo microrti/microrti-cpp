@@ -98,7 +98,8 @@ else ()
    # The core alone: a program whose sanitizer is hidden too allocates with it and frees with the system, or the
    # reverse, wherever another library takes part.
    get_filename_component(_microrti_core_name "${MICRORTI_CORE_PATH}" NAME)
-   target_link_options(microrti_core_c INTERFACE "LINKER:--exclude-libs,${_microrti_core_name}")
+   set(MICRORTI_HIDE_CORE "LINKER:--exclude-libs,${_microrti_core_name}")
+   target_link_options(microrti_core_c INTERFACE "${MICRORTI_HIDE_CORE}")
 endif ()
 if (TARGET microrti_core_build)
    add_dependencies(MicroRTI::core microrti_core_build)

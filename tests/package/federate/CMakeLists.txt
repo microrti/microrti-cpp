@@ -39,6 +39,19 @@ target_link_libraries(federate PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI:
 copy_runtime_dlls(federate "$<TARGET_FILE_DIR:federate>")
 run_federate(standard_logical_time "$<TARGET_FILE:federate>" OFF)
 
+# A plug-in that is loaded with its symbols for all to see, alone and after another one that shows a core of another
+# version: each keeps to its own core. A process of Windows has one core for all, and refuses the second version.
+if (NOT WIN32)
+   add_library(plug_in MODULE plug_in.cpp)
+   target_link_libraries(plug_in PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer)
+   add_library(other_core MODULE other_core.cpp)
+   add_executable(plug_in_host plug_in_host.cpp)
+   target_link_libraries(plug_in_host PRIVATE ${CMAKE_DL_LIBS})
+   add_test(NAME plug_in_alone COMMAND plug_in_host "$<TARGET_FILE:plug_in>")
+   add_test(NAME plug_in_after_another COMMAND plug_in_host "$<TARGET_FILE:other_core>" "$<TARGET_FILE:plug_in>")
+   set_tests_properties(plug_in_alone plug_in_after_another PROPERTIES TIMEOUT 120)
+endif ()
+
 if (NOT _type STREQUAL "SHARED_LIBRARY")
    # Static libraries: the federate holds its own LogicalTimeFactoryFactory, and the linker leaves ours out.
    add_executable(federate_own_time federate.cpp own_logical_time.cpp)
