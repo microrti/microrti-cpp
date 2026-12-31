@@ -58,16 +58,40 @@ namespace
       return found;
    }
 
-   // Name of a function to `(types of the parameters) -> type of the result`, both as C types.
+   // Name of a function to `(name: type, ...) -> type of the result`, in C types.
    using Functions = std::map<std::string, std::string>;
 
-   std::string signature(std::vector<std::string> const& types, std::string const& result)
+   std::string signature(std::vector<std::string> const& named, std::string const& result)
    {
       std::string text = "(";
-      for (std::string const& type : types) {
-         text += (text.size() > 1 ? ", " : "") + type;
+      for (std::string const& one : named) {
+         text += (text.size() > 1 ? ", " : "") + one;
       }
       return text + ") -> " + result;
+   }
+
+   // `name: type` of a declaration in C, the type of a pointer to a function included.
+   std::string named(std::string const& declared)
+   {
+      std::smatch parts;
+      if (std::regex_match(declared, parts, std::regex("(.*)\\(\\*(\\w+)\\)(\\(.*\\))"))) {
+         return parts[2].str() + ": " + parts[1].str() + "(*)" + parts[3].str();
+      }
+      if (std::regex_match(declared, parts, std::regex("(.*\\W)(\\w+)"))) {
+         return parts[2].str() + ": " + squeeze(parts[1]);
+      }
+      return "not understood: " + declared;
+   }
+
+   std::string signatureInC(std::string const& list, std::string const& result)
+   {
+      std::vector<std::string> all;
+      for (std::string const& one : parameters(list)) {
+         if (one != "void") {
+            all.push_back(named(one));
+         }
+      }
+      return signature(all, result);
    }
 
    // What a type of native/src/ffi.rs is in the header.
@@ -93,6 +117,8 @@ namespace
          {"*const Carried", "mrti_message const*"},
          {"*const Callback", "mrti_received const*"},
          {"*const Receiver", "mrti_receiver const*"},
+         {"c_int", "int"},
+         {"extern \"C\" fn()", "void (*)(void)"},
          {"Option<AtExit>", "mrti_at_exit"},
          {"Option<Deliver>", "mrti_deliver"},
          {"Option<Receive>", "mrti_receive"},
@@ -100,21 +126,25 @@ namespace
       return types.count(type) != 0 ? types.at(type) : "unknown type " + type;
    }
 
+   // The same from native/src/ffi.rs, where a parameter that is not used begins with `_`.
+   std::string signatureInRust(std::string const& list, std::string const& result)
+   {
+      std::vector<std::string> all;
+      for (std::string const& one : parameters(list)) {
+         size_t const colon = one.find(": ");
+         size_t const name = one[0] == '_' ? 1 : 0;
+         all.push_back(one.substr(name, colon - name) + ": " + inC(one.substr(colon + 2)));
+      }
+      return signature(all, result.empty() ? "void" : inC(result));
+   }
+
    Functions functionsOf(std::string const& header)
    {
       std::string const text = withoutComments(file(header));
       std::regex const declaration("(\\w+) (mrti_\\w+)\\(([^)]*)\\);");
-      std::regex const parameter("(.*\\W)\\w+");
       Functions functions;
       for (std::sregex_iterator it(text.begin(), text.end(), declaration), end; it != end; ++it) {
-         std::vector<std::string> types;
-         for (std::string const& one : parameters((*it)[3])) {
-            std::smatch parts;
-            if (one != "void" && std::regex_match(one, parts, parameter)) {
-               types.push_back(squeeze(parts[1]));
-            }
-         }
-         functions[(*it)[2]] = signature(types, (*it)[1]);
+         functions[(*it)[2]] = signatureInC((*it)[3], (*it)[1]);
       }
       return functions;
    }
@@ -126,16 +156,16 @@ namespace
                                   "\\(([^)]*)\\)( -> (\\w+))? \\{");
       Functions functions;
       for (std::sregex_iterator it(text.begin(), text.end(), definition), end; it != end; ++it) {
-         std::vector<std::string> types;
-         for (std::string const& one : parameters((*it)[2])) {
-            types.push_back(inC(one.substr(one.find(": ") + 2)));
-         }
-         functions[(*it)[1]] = signature(types, (*it)[4].matched ? inC((*it)[4]) : "void");
+         functions[(*it)[1]] = signatureInRust((*it)[2], (*it)[4]);
+      }
+      // The time limit of the modules has another name there.
+      for (char const* name : {"mrti_embedded_fom_url_timeout", "mrti_embedded_set_fom_url_timeout"}) {
+         functions[name] = std::regex_replace(functions[name], std::regex("timeout: "), "seconds: ");
       }
       return functions;
    }
 
-   // Name of a structure or of a type of function to its members or parameters, in order, as C types.
+   // Name of a structure to its members in order, or of a type of function to its signature, in C types.
    using Layouts = std::map<std::string, std::string>;
 
    Layouts layoutsOf(std::string const& header)
@@ -146,21 +176,14 @@ namespace
       for (std::sregex_iterator it(text.begin(), text.end(), structure), end; it != end; ++it) {
          std::istringstream members((*it)[2]);
          for (std::string one; std::getline(members, one, ';');) {
-            std::smatch parts;
-            std::string const member = squeeze(one);
-            if (std::regex_match(member, parts, std::regex("(.*\\W)(\\w+)"))) {
-               layouts[(*it)[1]] += parts[2].str() + ": " + squeeze(parts[1]) + "; ";
+            if (!squeeze(one).empty()) {
+               layouts[(*it)[1]] += named(squeeze(one)) + "; ";
             }
          }
       }
-      std::regex const function("typedef void \\(\\*(\\w+)\\)\\(([^)]*)\\);");
+      std::regex const function("typedef ([^;(]*) \\(\\*(\\w+)\\)\\(([^;]*)\\);");
       for (std::sregex_iterator it(text.begin(), text.end(), function), end; it != end; ++it) {
-         for (std::string const& one : parameters((*it)[2])) {
-            std::smatch parts;
-            if (std::regex_match(one, parts, std::regex("(.*\\W)(\\w+)"))) {
-               layouts[(*it)[1]] += parts[2].str() + ": " + squeeze(parts[1]) + "; ";
-            }
-         }
+         layouts[(*it)[2]] = signatureInC((*it)[3], (*it)[1]);
       }
       return layouts;
    }
@@ -171,17 +194,21 @@ namespace
       std::map<std::string, std::string> const names{
          {"Input", "mrti_bytes"},       {"Buffer", "mrti_buffer"},     {"Pair", "mrti_pair"},
          {"Carried", "mrti_message"},   {"Callback", "mrti_received"}, {"Receiver", "mrti_receiver"},
-         {"Deliver", "mrti_deliver"},   {"Receive", "mrti_receive"},   {"Release", "mrti_release"}};
+         {"Deliver", "mrti_deliver"},   {"Receive", "mrti_receive"},   {"Release", "mrti_release"},
+         {"AtExit", "mrti_at_exit"}};
       auto const name = [&](std::string const& type) {
          return names.count(type) != 0 ? names.at(type) : "unknown type " + type;
       };
       Layouts layouts;
       std::regex const definition("(#\\[repr\\(C\\)\\]\\s+(#\\[derive[^\\n]*\\s+)?pub struct (\\w+) \\{([^}]*)\\})"
-                                  "|(pub type (\\w+) = unsafe extern \"C\" fn\\(([^)]*)\\);)");
+                                  "|(pub type (\\w+) = unsafe extern \"C\" fn\\(([^;]*)\\)( -> (\\w+))?;)");
       for (std::sregex_iterator it(text.begin(), text.end(), definition), end; it != end; ++it) {
-         bool const structure = (*it)[1].matched;
-         std::string& layout = layouts[name(structure ? (*it)[3] : (*it)[6])];
-         for (std::string const& one : parameters(structure ? (*it)[4] : (*it)[7])) {
+         if ((*it)[5].matched) {
+            layouts[name((*it)[6])] = signatureInRust((*it)[7], (*it)[9]);
+            continue;
+         }
+         std::string& layout = layouts[name((*it)[3])];
+         for (std::string const& one : parameters((*it)[4])) {
             layout += one.substr(0, one.find(": ")) + ": " + inC(one.substr(one.find(": ") + 2)) + "; ";
          }
       }
@@ -198,6 +225,13 @@ namespace
          constants[(*it)[1]] = squeeze((*it)[2]);
       }
       return constants;
+   }
+
+   // All a compiler reads of the header, but its number.
+   std::string declarationsOf(std::string const& header)
+   {
+      std::regex const number("#define MRTI_ABI_VERSION[^\n]*");
+      return squeeze(std::regex_replace(withoutComments(file(header)), number, ""));
    }
 
    // What of `before` is not in `now`, or not the same there; empty when everything is.
@@ -220,7 +254,7 @@ TEST_CASE("the structures and the types of functions of the header are those of 
 {
    Layouts const header = layoutsOf(HEADER);
    Layouts const defined = layoutsOfTheCore();
-   CHECK(header.size() == 9);
+   CHECK(header.size() == 10);
    for (auto const& layout : header) {
       CAPTURE(layout.first);
       REQUIRE(defined.count(layout.first) == 1);
@@ -229,7 +263,7 @@ TEST_CASE("the structures and the types of functions of the header are those of 
    CHECK(defined.size() == header.size());
 }
 
-TEST_CASE("the header declares the functions the core defines, with the same types")
+TEST_CASE("the header declares the functions the core defines, with the same parameters")
 {
    Functions const header = functionsOf(HEADER);
    Functions const defined = functionsOfTheCore();
@@ -246,18 +280,33 @@ TEST_CASE("the header declares the functions the core defines, with the same typ
 }
 
 // The libraries of that release may meet this core. A signature or a structure that has to change takes a new name.
+// So does a parameter: the new name of one tells that it means something else, or that two of one type have changed
+// places.
 TEST_CASE("what the last release declared is still there, unchanged")
 {
    Functions const functions = functionsOf(RELEASED);
    CHECK(functions.size() > 40);
+   CHECK(functions.count("mrti_stay") == 1);
    CHECK(changes(functions, functionsOf(HEADER)) == "");
    Layouts const layouts = layoutsOf(RELEASED);
-   CHECK(layouts.size() >= 4);
+   CHECK(layouts.size() > 4);
+   CHECK(layouts.count("mrti_at_exit") == 1);
    CHECK(changes(layouts, layoutsOf(HEADER)) == "");
    std::map<std::string, std::string> constants = constantsOf(RELEASED);
    CHECK(constants.size() > 5);
    CHECK(constants.erase("MRTI_ABI_VERSION") == 1);
    CHECK(changes(constants, constantsOf(HEADER)) == "");
+}
+
+// The number is all the library has to tell a core that lacks what it needs. A comment changes nothing for it.
+TEST_CASE("an interface that differs from that of the last release has a larger number")
+{
+   int const before = std::stoi(constantsOf(RELEASED)["MRTI_ABI_VERSION"]);
+   int const now = std::stoi(constantsOf(HEADER)["MRTI_ABI_VERSION"]);
+   CHECK(now >= before);
+   if (declarationsOf(HEADER) != declarationsOf(RELEASED)) {
+      CHECK(now > before);
+   }
 }
 
 TEST_CASE("the core linked to the tests is the one of the header")
