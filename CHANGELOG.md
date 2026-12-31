@@ -14,6 +14,10 @@ All notable changes to this project are documented in this file. The format is b
 - On Windows, where a process has one core for all its DLLs, `microrti::EmbeddedRti` and `rtiVersion()` refuse the
   core of another version with `RTIinternalError`, as `RTIambassadorFactory` did. The README tells under "Limits" what
   becomes of two versions in one process.
+- On Linux, each shared object that is linked to the static libraries has a core of its own, as on macOS, also when
+  several are of one version: `embedded:`, and the schemes of `EmbeddedRti::registerScheme`, lead to another RTI in
+  each. Those that were linked to the program, or loaded with `RTLD_GLOBAL`, shared the core of the first one. Take the
+  shared libraries for federates of several shared objects that meet in the RTI inside the process.
 
 ### Fixed
 

@@ -1,7 +1,8 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 //
 // What this library adds to the RTI ambassadors of the standard API. The functions that take an RTI ambassador take
-// one made by this library, and throw std::invalid_argument for any other.
+// one made by this library, and throw std::invalid_argument for any other. A program or a shared object linked to the
+// static libraries has a library of its own: it gives them the RTI ambassadors it has made itself.
 #pragma once
 
 #include <functional>
@@ -49,7 +50,7 @@ namespace microrti
 
    typedef std::function<void(CallbackFailure const& failure)> CallbackFailureHandler;
 
-   // Has a function called with every exception that leaves a callback, for all the RTI ambassadors of the process.
+   // Has a function called with every exception that leaves a callback, for all the RTI ambassadors of this library.
    // Without one, the library writes a line on the standard error stream. A function that does nothing silences it;
    // an empty CallbackFailureHandler brings the line back.
    //

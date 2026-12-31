@@ -109,7 +109,7 @@ The RTI address of the `RtiConfiguration` given to Connect selects the RTI:
 | `tcp://host:port`, `host:port`, `host` | an HLA 4 RTI over the Federate Protocol on TCP |
 | `tls://host:port` | the same over TLS 1.3 |
 | `ws://host:port/path`, `wss://host:port/path` | the same over WebSocket and secure WebSocket |
-| `embedded:` | the RTI inside this process, created the first time it is named |
+| `embedded:` | the RTI inside this process, created the first time it is named (static libraries: [Limits](#limits)) |
 | a scheme given to `EmbeddedRti::registerScheme` | that embedded RTI |
 
 The additional settings of the configuration take the settings of the Federate Protocol (`FED_TIMEOUT_CONNECT`
@@ -207,6 +207,17 @@ In short; every choice, with its clause, its reason and its test, is in
 * The RTI library stays loaded until the end of the process, also after `dlclose` or `FreeLibrary`. On Windows, with
   the static libraries too, so does the core, `microrti_core.dll`. The files of these DLLs cannot be replaced
   meanwhile.
+* On Linux and macOS, the program and the shared objects that are linked to the static libraries, plug-ins for example,
+  have each a core of their own, also when they are of one version. `embedded:` is then another RTI in each, and a
+  scheme given to `EmbeddedRti::registerScheme` is known only where it was given. Take the shared libraries for
+  federates of several of them that meet in the RTI inside the process.
+  * `microrti::closeConnection`, `microrti::isConnected` and the functions of `microrti::EmbeddedRti` are then for what
+    was made in the same place. With what another place made they fail, or reach one of their own instead.
+  * On macOS a program that is linked to such a shared object, and does not load it with `dlopen`, may take the core
+    from it: the two then have one.
+* With the shared libraries, the RTI library that was loaded first serves all those of the process that ask for one with
+  this file name, on Linux, macOS and Windows. The archives for one platform have the same file names in every version.
+  What was built with a newer version works with an older one as long as it uses nothing that came later.
 * Two versions of the library in one process, in two plug-ins for example, work side by side on Linux and macOS. On
   Windows they do not always: the process has one `microrti_core.dll`, the first that was loaded, wherever the second
   plug-in and its own core are.
@@ -215,11 +226,10 @@ In short; every choice, with its clause, its reason and its test, is in
   * When it is older, functions may be missing. Windows then does not load the plug-in (`LoadLibrary` fails with the
     error 127), nor start a program linked to such a core (0xC0000139). So it goes for this version with the core of
     0.1.0 or 0.1.1, until the end of the process.
-  * Two plug-ins with the shared libraries both use the RTI library that was loaded first, as it has the same file name
-    in every version, and work.
 * A shared object that is linked to the static libraries on Linux without the CMake target `MicroRTI::rti` needs the
   option `-Wl,--exclude-libs,libmicrorti_core.a`. Without it, and with the packages of 0.1.0 and 0.1.1, it shows the
-  functions of the core: loaded with `RTLD_GLOBAL`, it gives them to the next one that does.
+  functions of the core: linked to the program, or loaded with `RTLD_GLOBAL`, it gives them to the next one that shows
+  them too.
 * On Windows a DLL of the federate may be unloaded with its RTI ambassadors still connected, in static objects: their
   destructors tell the RTI at once that the federate leaves, wait for the callback in progress, and leave the end of
   the threads to the core. To destroy the ambassadors before `FreeLibrary` avoids what is not covered:

@@ -63,6 +63,10 @@ namespace microrti
    // A federate written against the standard API alone reaches an embedded RTI by RTI address: `embedded:` names
    // shared(), and registerScheme gives any other RTI an address of its own.
    //
+   // With the static libraries, elsewhere than on Windows, the program and each shared object linked to them have
+   // their own shared() and their own schemes, and an object of this class serves where it was made only. To meet in
+   // one RTI they take the shared libraries.
+   //
    // The RTI ends once this object is destroyed and no ambassador, no connection and no address scheme uses it any
    // more. Every function raises rti1516_2025::RTIinternalError when it fails for another reason than those named
    // here.
@@ -102,10 +106,11 @@ namespace microrti
       // object.
       std::unique_ptr<rti1516_2025::RTIambassador> createRTIambassador() const;
 
-      // Registers this RTI for an address scheme, in the whole process: afterwards the RTI address `lab:` reaches
-      // it when the scheme is `lab`, in capitals or not. The registration keeps the RTI alive until
-      // unregisterScheme removes it, and replaces what the scheme reached before. Throws std::invalid_argument for
-      // a text that has not the form of a scheme: a letter, then letters, digits, `+`, `-` or `.`.
+      // Registers this RTI for an address scheme, in the whole process (but see above for the static libraries):
+      // afterwards the RTI address `lab:` reaches it when the scheme is `lab`, in capitals or not. The registration
+      // keeps the RTI alive until unregisterScheme removes it, and replaces what the scheme reached before. Throws
+      // std::invalid_argument for a text that has not the form of a scheme: a letter, then letters, digits, `+`, `-`
+      // or `.`.
       void registerScheme(std::wstring const& scheme);
       // Removes that registration, and tells whether the scheme led to this RTI: one registered since for another
       // RTI stays as it is. The ambassadors connected through the scheme keep their connection.
