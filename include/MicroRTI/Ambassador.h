@@ -1,8 +1,9 @@
 // Copyright 2026 The MicroRTI authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
 //
 // What this library adds to the RTI ambassadors of the standard API. The functions that take an RTI ambassador take
-// one made by this library, and throw std::invalid_argument for any other. A program or a shared object linked to the
-// static libraries has a library of its own: it gives them the RTI ambassadors it has made itself.
+// one made by this library, and throw std::invalid_argument for one of another RTI. A program or a shared object linked
+// to the static libraries has a library of its own: it gives them the RTI ambassadors it has made itself. The README
+// tells under "Limits" what becomes of one that was made in another place.
 #pragma once
 
 #include <functional>
