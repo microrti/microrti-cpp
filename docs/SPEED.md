@@ -64,7 +64,8 @@ The columns with a unit are medians of the 9 runs of the first series.
   all. A ratio compares two programs in the same run only.
 * What would be accepted was written before the first measure, and has not changed: a median of the ratios of at most
   1.3 for a round trip or a time step, of at least 0.7 for a number per second. The 28 measures of the two tables are
-  within it, in both series.
+  within it, in both series. That both sides are to make one copy for each value sent, answers included, was settled
+  after a first prototype of this version, and before these measures.
 * The federate that answers makes the fewest copies its interface allows: one for each value sent, on both sides. When
   it is written in the way that comes naturally, the C++ one copies what it has received to send it back and the Rust
   one does not. A round trip then takes, with the first series and the second, so many times that of Rust:
@@ -85,7 +86,9 @@ The columns with a unit are medians of the 9 runs of the first series.
   `HLA_EVOKED`. In 14 of the 28 measures of the first series, and in 12 of the second, at least one of the 9 runs is
   beyond the limits that the median keeps.
 * **There are two series, and no more.** The first one was to decide, whatever a second would give. The second was made
-  an hour and a half later with the same programs, and was to be published in any case.
+  an hour and a half later with the same programs, and was to be published in any case. During the first one, nine
+  servers left from an earlier trial were still running, idle (19 s of processor time in all, in 2 h 40 min); during
+  the second one, none was.
 * A short round trip takes one of two durations, on both sides, from one run to the next: with 16 octets and
   `HLA_IMMEDIATE` around 13 or 17 µs in C++, 10.5 or 15.5 µs in Rust.
 * **The ratios published with 0.1.0** were to "Rust, shared value". They do not compare with these; the column "C++

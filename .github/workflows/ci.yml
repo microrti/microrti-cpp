@@ -106,6 +106,12 @@ jobs:
             runner: macos-15-intel
             server: microrti-x86_64-apple-darwin.tar.gz
             sha256: ae6729df008a7025ab04b15332bddd1e6b428e5ade91a7ab3fc17830e71dcc07
+          # The core goes into what is linked in another way there than with the shared libraries.
+          - name: macos-x86_64-static
+            runner: macos-15-intel
+            options: -DBUILD_SHARED_LIBS=OFF
+            server: microrti-x86_64-apple-darwin.tar.gz
+            sha256: ae6729df008a7025ab04b15332bddd1e6b428e5ade91a7ab3fc17830e71dcc07
           - name: windows-x86_64
             core: true
             runner: windows-2025
