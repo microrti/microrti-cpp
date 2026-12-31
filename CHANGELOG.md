@@ -11,6 +11,15 @@ All notable changes to this project are documented in this file. The format is b
 - Updates, interactions, their callbacks and the advance of time no longer go through a serialized message between the
   library and its core. With the RTI inside the process a message sent and received costs a fifth fewer instructions,
   and two fifths fewer with 100 parameters; over the network the octets are the same as before.
+- On Windows, where a process has one core for all its DLLs, `microrti::EmbeddedRti` and `rtiVersion()` refuse the
+  core of another version with `RTIinternalError`, as `RTIambassadorFactory` did. The README tells under "Limits" what
+  becomes of two versions in one process.
+
+### Fixed
+
+- On Linux, a plug-in linked to the installed static libraries showed the functions of its core. Two such plug-ins of
+  different versions, loaded with `RTLD_GLOBAL`, both used the core of the first. The CMake target `MicroRTI::rti` now
+  hides them: a plug-in linked to this version works next to one of any version.
 
 ## [0.1.1] - 2026-12-30
 

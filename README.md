@@ -205,8 +205,21 @@ In short; every choice, with its clause, its reason and its test, is in
 * Authorization is the RTI's: the library presents the `Credentials` of the federate. The authorization library holds
   the predefined `HLAauthorizer` of the standard, for programs that ask for it.
 * The RTI library stays loaded until the end of the process, also after `dlclose` or `FreeLibrary`. On Windows, with
-  the static libraries too, so does the core, `microrti_core.dll`. A plug-in that comes with a newer core does not
-  replace the one of a process that is running, and the files of these DLLs cannot be replaced meanwhile.
+  the static libraries too, so does the core, `microrti_core.dll`. The files of these DLLs cannot be replaced
+  meanwhile.
+* Two versions of the library in one process, in two plug-ins for example, work side by side on Linux and macOS. On
+  Windows they do not always: the process has one `microrti_core.dll`, the first that was loaded, wherever the second
+  plug-in and its own core are.
+  * When that core is newer than the library of a plug-in, the plug-in gets an `RTIinternalError` that tells the two
+    interfaces: when it makes its first object, or from Connect with a `microrti::EmbeddedRti` of 0.1.0 or 0.1.1.
+  * When it is older, functions may be missing. Windows then does not load the plug-in (`LoadLibrary` fails with the
+    error 127), nor start a program linked to such a core (0xC0000139). So it goes for this version with the core of
+    0.1.0 or 0.1.1, until the end of the process.
+  * Two plug-ins with the shared libraries both use the RTI library that was loaded first, as it has the same file name
+    in every version, and work.
+* A shared object that is linked to the static libraries on Linux without the CMake target `MicroRTI::rti` needs the
+  option `-Wl,--exclude-libs,libmicrorti_core.a`. Without it, and with the packages of 0.1.0 and 0.1.1, it shows the
+  functions of the core: loaded with `RTLD_GLOBAL`, it gives them to the next one that does.
 * On Windows a DLL of the federate may be unloaded with its RTI ambassadors still connected, in static objects: their
   destructors tell the RTI at once that the federate leaves, wait for the callback in progress, and leave the end of
   the threads to the core. To destroy the ambassadors before `FreeLibrary` avoids what is not covered:
