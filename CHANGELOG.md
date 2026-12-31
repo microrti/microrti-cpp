@@ -11,6 +11,12 @@ All notable changes to this project are documented in this file. The format is b
 - Updates, interactions, their callbacks and the advance of time no longer go through a serialized message between the
   library and its core. With the RTI inside the process a message sent and received costs a fifth fewer instructions,
   and two fifths fewer with 100 parameters; over the network the octets are the same as before.
+- With the RTI inside the process, measured against 0.1.0 in two series: round trips of up to 1 KiB take 9 to 17 % less
+  time, those of 10 and 100 attributes 18 to 27 % less, a time step 3 to 8 % less; up to 64 KiB, 11 to 37 % more
+  interactions are delivered per second, and 22 to 42 % more updates. Round trips of 64 KiB take 9 % less at best, and
+  those of 1 MB as long as before. The 0.1.0 that was measured is built on the Rust crates 0.8.3 and this version on
+  0.8.4, so a part of the gain may come from there. The figures are in the README, under "Speed", and in
+  `docs/SPEED.md`.
 - On Windows, where a process has one core for all its DLLs, `microrti::EmbeddedRti` and `rtiVersion()` refuse the
   core of another version with `RTIinternalError`, as `RTIambassadorFactory` did. The README tells under "Limits" what
   becomes of two versions in one process.

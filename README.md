@@ -248,47 +248,45 @@ In short; every choice, with its clause, its reason and its test, is in
 
 ## Speed
 
-Over the network, a C++ federate is as fast as a Rust one. With the RTI inside the process it is slower, mostly with
-large values and many attributes: the C++ interface has each value copied when it is sent, and its containers take
-several allocations for each attribute that is received.
+Over the network, a C++ federate is as fast as a Rust one. With the RTI inside the process, its round trips and time
+steps take up to 1.27 times those of a Rust federate that makes a new value for each message, as a C++ federate does;
+in the worst case, it delivers 0.73 times as many interactions or updates per second.
 
-RTI inside the process, two federates, MicroRTI for C++ 0.1.0 and the Rust client it is built on (0.8.3), Apple M1,
-medians of 9 runs. "Rust, new value" makes a new value for each message, as a C++ federate does; "Rust, shared value"
-sends the same buffer again, which the Rust client never copies. Attributes have 16 octets, and were measured with
-shared values only. The ratio is C++ to "Rust, shared value", run by run. Below 64 KiB it varies from run to run.
+Two federates, MicroRTI for C++ 0.2.0 and the Rust client it is built on (0.8.4), Apple M1, medians of 9 runs.
+Attributes have 16 octets. The ratio is the median of those of C++ to "Rust, new value" in each run, not the ratio of
+the two columns. All the measures and the method are in [`docs/SPEED.md`](docs/SPEED.md).
 
-| `HLA_IMMEDIATE` | C++ | Rust, new value | Rust, shared value | ratio | lowest to highest |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Round trip, 16 octets (µs) | 18.9 | 16.8 | 15.8 | 1.20 | 0.96 to 1.43 |
-| Round trip, 1 KiB (µs) | 19.0 | 15.7 | 15.5 | 1.23 | 1.14 to 1.35 |
-| Round trip, 64 KiB (µs) | 23.5 | 13.2 | 10.6 | 1.97 | 1.00 to 2.71 |
-| Round trip, 1 MB (µs) | 109 | 35.3 | 11.1 | 9.67 | 3.96 to 10.27 |
-| Interactions, 16 octets (per s) | 205 000 | 319 000 | 327 000 | 0.70 | 0.57 to 0.94 |
-| Interactions, 1 KiB (per s) | 195 000 | 253 000 | 286 000 | 0.73 | 0.54 to 0.85 |
-| Interactions, 64 KiB (per s) | 119 000 | 158 000 | 334 000 | 0.36 | 0.34 to 0.40 |
-| Interactions, 1 MB (per s) | 40 200 | 40 300 | 261 000 | 0.16 | 0.15 to 0.22 |
-| Round trip, 10 attributes (µs) | 25.2 | | 20.5 | 1.33 | 1.03 to 1.79 |
-| Updates, 10 attributes (per s) | 109 000 | | 195 000 | 0.55 | 0.41 to 0.69 |
-| Round trip, 100 attributes (µs) | 115 | | 74.8 | 1.57 | 1.49 to 1.62 |
-| Updates, 100 attributes (per s) | 21 100 | | 31 600 | 0.67 | 0.62 to 0.84 |
+| `HLA_IMMEDIATE` | C++ | C++ 0.1.0 | Rust, new value | ratio | lowest to highest | Rust, shared value |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Round trip, 16 octets (µs) | 17.2 | 19.0 | 11.7 | 1.22 | 0.73 to 1.62 | 15.3 |
+| Round trip, 64 KiB (µs) | 18.0 | 19.9 | 17.2 | 1.04 | 0.92 to 1.07 | 10.4 |
+| Round trip, 1 MB (µs) | 66.0 | 67.8 | 67.3 | 0.98 | 0.89 to 1.06 | 11.8 |
+| Interactions, 16 octets (per s) | 289 000 | 210 000 | 266 000 | 1.07 | 0.74 to 1.30 | 295 000 |
+| Interactions, 64 KiB (per s) | 139 000 | 115 000 | 155 000 | 0.90 | 0.84 to 1.05 | 324 000 |
+| Round trip, 10 attributes (µs) | 20.2 | 24.7 | 17.3 | 1.15 | 0.84 to 1.38 | 15.9 |
+| Round trip, 100 attributes (µs) | 84.3 | 115 | 81.1 | 1.04 | 0.99 to 1.12 | 74.7 |
+| Time step with a message (µs) | 41.4 | 43.4 | 36.5 | 1.17 | 1.08 to 1.33 | |
 
-| `HLA_EVOKED` | C++ | Rust, new value | Rust, shared value | ratio | lowest to highest |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Round trip, 16 octets (µs) | 10.3 | 7.8 | 7.9 | 1.29 | 1.24 to 1.83 |
-| Round trip, 1 KiB (µs) | 12.5 | 10.9 | 9.2 | 1.40 | 1.12 to 1.78 |
-| Round trip, 64 KiB (µs) | 25.2 | 15.3 | 15.5 | 1.64 | 1.21 to 2.29 |
-| Round trip, 1 MB (µs) | 134 | 40.0 | 21.3 | 6.47 | 3.56 to 7.26 |
-| Interactions, 16 octets (per s) | 246 000 | 302 000 | 309 000 | 0.82 | 0.65 to 0.91 |
-| Interactions, 1 KiB (per s) | 214 000 | 282 000 | 334 000 | 0.70 | 0.54 to 0.75 |
-| Interactions, 64 KiB (per s) | 96 900 | 139 000 | 146 000 | 0.62 | 0.38 to 0.90 |
-| Interactions, 1 MB (per s) | 25 100 | 22 800 | 107 000 | 0.26 | 0.11 to 0.30 |
-| Round trip, 10 attributes (µs) | 22.2 | | 14.2 | 1.51 | 1.09 to 1.89 |
-| Updates, 10 attributes (per s) | 139 000 | | 233 000 | 0.60 | 0.52 to 0.74 |
-| Round trip, 100 attributes (µs) | 103 | | 68.8 | 1.53 | 1.43 to 1.60 |
-| Updates, 100 attributes (per s) | 21 800 | | 34 000 | 0.65 | 0.63 to 0.70 |
+| `HLA_EVOKED` | C++ | C++ 0.1.0 | Rust, new value | ratio | lowest to highest | Rust, shared value |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Round trip, 16 octets (µs) | 10.5 | 13.0 | 9.4 | 1.24 | 0.81 to 1.47 | 7.9 |
+| Round trip, 64 KiB (µs) | 23.4 | 23.0 | 19.7 | 1.16 | 0.68 to 1.77 | 15.7 |
+| Round trip, 1 MB (µs) | 85.7 | 71.0 | 67.5 | 1.27 | 0.65 to 1.46 | 17.6 |
+| Interactions, 16 octets (per s) | 286 000 | 243 000 | 304 000 | 0.90 | 0.81 to 1.01 | 313 000 |
+| Interactions, 64 KiB (per s) | 119 000 | 88 300 | 112 000 | 0.99 | 0.61 to 1.23 | 221 000 |
+| Round trip, 10 attributes (µs) | 17.5 | 22.3 | 15.3 | 1.18 | 0.74 to 1.60 | 13.7 |
+| Round trip, 100 attributes (µs) | 77.8 | 104 | 76.2 | 1.03 | 0.99 to 1.08 | 66.4 |
+| Time step with a message (µs) | 21.7 | 24.0 | 17.7 | 1.22 | 1.11 to 1.30 | |
 
-Over the network (`tcp` and `tls`, both models), the medians of the same twelve measures stay close to those of the
-Rust client: at most 1.18 times its round trips, and at least 0.85 times its throughputs.
+* **Large values are faster in Rust**, where the same buffer, or the one that was received, is sent again without a copy
+  ("Rust, shared value"); the C++ interface has each value copied. With an answering federate written as comes naturally
+  in each language, a round trip takes 1.4 times that of Rust (`HLA_IMMEDIATE`) and 1.5 times (`HLA_EVOKED`) with
+  64 KiB, 2.9 and 2.8 times with 1 MB.
+* **The runs differ much**: a program measured against itself gave medians from 0.94 to 1.17. A second series, made
+  later in the same night, gave 1.27 again for the worst round trip or time step; the 0.73 above is from there, for
+  interactions of 1 KiB with `HLA_IMMEDIATE`, where the first series had 0.98.
+* **The ratios published with 0.1.0** were to "Rust, shared value" and do not compare with these. The column "C++ 0.1.0"
+  does: it was measured in the same runs, on the Rust client 0.8.3 that version is built on.
 
 ## Building
 
