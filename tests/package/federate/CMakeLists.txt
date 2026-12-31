@@ -13,7 +13,7 @@ if (FETCH)
       GIT_TAG main)
    FetchContent_MakeAvailable(MicroRTI)
 else ()
-   find_package(MicroRTI 0.1 REQUIRED)
+   find_package(MicroRTI 0.2 REQUIRED)
 endif ()
 get_target_property(_type MicroRTI::rti TYPE)
 

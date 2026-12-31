@@ -4,7 +4,7 @@
 # the authorization library. The RTI library holds the core written in Rust (native/), behind the C interface
 # of native/include/microrti_core.h.
 cmake_minimum_required(VERSION 3.19)
-project(microrti-cpp VERSION 0.1.1 DESCRIPTION "HLA 4 C++ federate client with an embedded RTI" LANGUAGES CXX)
+project(microrti-cpp VERSION 0.2.0 DESCRIPTION "HLA 4 C++ federate client with an embedded RTI" LANGUAGES CXX)
 
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
    set(MICRORTI_TOP_LEVEL ON)
