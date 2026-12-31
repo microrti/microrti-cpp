@@ -20,16 +20,18 @@ All notable changes to this project are documented in this file. The format is b
 - On Windows, where a process has one core for all its DLLs, `microrti::EmbeddedRti` and `rtiVersion()` refuse the
   core of another version with `RTIinternalError`, as `RTIambassadorFactory` did. The README tells under "Limits" what
   becomes of two versions in one process.
-- On Linux, each shared object that is linked to the static libraries has a core of its own, as on macOS, also when
-  several are of one version: `embedded:`, and the schemes of `EmbeddedRti::registerScheme`, lead to another RTI in
-  each. Those that were linked to the program, or loaded with `RTLD_GLOBAL`, shared the core of the first one. Take the
-  shared libraries for federates of several shared objects that meet in the RTI inside the process.
+- On Linux and macOS, the program and each shared object that are linked to the static libraries now always have a core
+  of their own, also when they are of one version: `embedded:`, and the schemes of `EmbeddedRti::registerScheme`, lead
+  to another RTI in each. On Linux, shared objects that were linked to the program, or loaded with `RTLD_GLOBAL`, shared
+  the core of the first one; on macOS, a program could share that of a shared object it was linked to. Take the shared
+  libraries for federates of several of them that meet in the RTI inside the process.
 
 ### Fixed
 
-- On Linux, a plug-in linked to the installed static libraries showed the functions of its core. Two such plug-ins of
-  different versions, loaded with `RTLD_GLOBAL`, both used the core of the first. The CMake target `MicroRTI::rti` now
-  hides them: a plug-in linked to this version works next to one of any version.
+- On Linux and macOS, a shared object linked to the installed static libraries showed the functions of its core. On
+  Linux, two such plug-ins of different versions, loaded with `RTLD_GLOBAL`, both used the core of the first; on macOS,
+  a program could use that of a shared object of another version it was linked to. The CMake target `MicroRTI::rti` now
+  hides them: a shared object linked to this version works next to one of any version.
 - On macOS, a project that asks for a CMake older than 3.17 and builds the static libraries from the sources, with
   `FetchContent` for one, was not linked: the functions of the core were missing.
 

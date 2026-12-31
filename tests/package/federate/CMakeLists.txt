@@ -71,6 +71,17 @@ if (NOT _type STREQUAL "SHARED_LIBRARY")
    target_link_libraries(federate_own_time PRIVATE MicroRTI::rti MicroRTI::authorizer)
    copy_runtime_dlls(federate_own_time "$<TARGET_FILE_DIR:federate_own_time>")
    run_federate(own_logical_time "$<TARGET_FILE:federate_own_time>" ON)
+
+   # A program linked to a shared object that holds the static libraries as well. On Windows they have one core.
+   if (NOT WIN32)
+      add_library(core_of_library SHARED core_of_library.cpp)
+      target_link_libraries(core_of_library PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer)
+      add_executable(core_of_program core_of_program.cpp)
+      target_link_libraries(core_of_program PRIVATE core_of_library
+         MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer ${CMAKE_DL_LIBS})
+      add_test(NAME own_core_each COMMAND core_of_program)
+      set_tests_properties(own_core_each PROPERTIES TIMEOUT 120)
+   endif ()
    return()
 endif ()
 

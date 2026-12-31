@@ -62,16 +62,17 @@ else ()
 endif ()
 
 # What goes with the core where it is linked: what it needs of the system.
+#
+# Where it is a static library, its symbols are kept out of those a shared object shows, the plug-in of a user for one:
+# with the functions of the core visible, a program linked to the shared object, or on Linux another plug-in loaded with
+# RTLD_GLOBAL, would use that core in the place of its own, whatever its version. What does it is given as a library,
+# not by target_link_options: the option of a library that a static library of the user links to in private is lost in a
+# project older than CMake 3.17 (CMP0099).
 if (WIN32)
    set(MICRORTI_CORE_LINK_LIBRARIES)
 elseif (APPLE)
    set(MICRORTI_CORE_LINK_LIBRARIES "-framework Security" "-framework CoreFoundation" iconv)
 else ()
-   # And an option that keeps its symbols out of those a shared object shows, the plug-in of a user for one: with the
-   # functions of the core visible, two plug-ins loaded with RTLD_GLOBAL would both use those of the first, whatever
-   # its version. It is given as a library, not by target_link_options: the option of a library that a static library
-   # of the user links to in private is lost in a project older than CMake 3.17 (CMP0099).
-   #
    # For the core alone: a program whose sanitizer is hidden too allocates with it and frees with the system, or the
    # reverse, wherever another library takes part.
    get_filename_component(_microrti_core_name "${MICRORTI_CORE_PATH}" NAME)
@@ -84,6 +85,11 @@ if (WIN32)
    set_target_properties(MicroRTI::core PROPERTIES
       IMPORTED_LOCATION "${MICRORTI_CORE_PATH}"
       IMPORTED_IMPLIB "${MICRORTI_CORE_PATH}.lib")
+elseif (APPLE)
+   # Here the option is what names the file, and CMake gives it to the shell as it is.
+   add_library(MicroRTI::core INTERFACE IMPORTED GLOBAL)
+   set_target_properties(MicroRTI::core PROPERTIES INTERFACE_LINK_LIBRARIES
+      "-Xlinker -load_hidden -Xlinker \"${MICRORTI_CORE_PATH}\";${MICRORTI_CORE_LINK_LIBRARIES}")
 else ()
    add_library(MicroRTI::core STATIC IMPORTED GLOBAL)
    set_target_properties(MicroRTI::core PROPERTIES
@@ -93,15 +99,17 @@ endif ()
 
 add_library(microrti_core_c INTERFACE)
 target_include_directories(microrti_core_c INTERFACE "$<BUILD_INTERFACE:${MICRORTI_NATIVE_DIR}/include>")
-if (NOT APPLE)
-   target_link_libraries(microrti_core_c INTERFACE MicroRTI::core)
-else ()
-   # -load_hidden: the symbols of the core stay out of those the RTI library exports.
+if (APPLE AND BUILD_SHARED_LIBS)
+   # In the RTI library, which nobody else links the core to, a true option will do.
    target_link_options(microrti_core_c INTERFACE "LINKER:-load_hidden,${MICRORTI_CORE_PATH}")
-   # CMake sees an option there, not a file: what holds the core is to be linked again when the core is compiled
-   # again.
-   set_property(TARGET microrti_core_c APPEND PROPERTY INTERFACE_LINK_DEPENDS "${MICRORTI_CORE_PATH}")
    target_link_libraries(microrti_core_c INTERFACE ${MICRORTI_CORE_LINK_LIBRARIES})
+else ()
+   target_link_libraries(microrti_core_c INTERFACE MicroRTI::core)
+endif ()
+if (APPLE)
+   # CMake sees an option there, not a file: what holds the core is to be linked again when the core is compiled
+   # again. The static RTI library, that does not hold it, is made again too: that is what a federate depends on.
+   set_property(TARGET microrti_core_c APPEND PROPERTY INTERFACE_LINK_DEPENDS "${MICRORTI_CORE_PATH}")
 endif ()
 if (TARGET microrti_core_build)
    add_dependencies(MicroRTI::core microrti_core_build)

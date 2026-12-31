@@ -31,6 +31,13 @@ if (NOT TARGET MicroRTI::core)
       set_target_properties(MicroRTI::core PROPERTIES
          IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_BINDIR@/@MicroRTI_CORE_FILE@"
          IMPORTED_IMPLIB "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@MicroRTI_CORE_FILE@.lib")
+   elseif (APPLE AND NOT MicroRTI_SHARED_LIBS)
+      # An option, that keeps the symbols of the core out of those a shared object shows.
+      add_library(MicroRTI::core INTERFACE IMPORTED)
+      set_target_properties(MicroRTI::core PROPERTIES INTERFACE_LINK_LIBRARIES
+         "-Xlinker -load_hidden -Xlinker \"@PACKAGE_CMAKE_INSTALL_LIBDIR@/@MicroRTI_CORE_FILE@\"")
+      set_property(TARGET MicroRTI::core APPEND PROPERTY
+         INTERFACE_LINK_LIBRARIES "@MICRORTI_CORE_LINK_LIBRARIES@")
    elseif (NOT MicroRTI_SHARED_LIBS)
       add_library(MicroRTI::core STATIC IMPORTED)
       set_target_properties(MicroRTI::core PROPERTIES

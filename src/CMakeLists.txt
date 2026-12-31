@@ -69,14 +69,7 @@ foreach (library rti fedtime authorizer)
    target_compile_features(microrti_${library} INTERFACE cxx_std_14)
 endforeach ()
 
-if (BUILD_SHARED_LIBS OR NOT APPLE)
-   target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:microrti_core_c> Threads::Threads)
-else ()
-   # Static: what a federate links has the core, as with the installed package. On macOS microrti_core_c gives it by an
-   # option, and a project older than CMake 3.17 has none of the options of what a static library links to (CMP0099).
-   target_include_directories(microrti_rti PRIVATE "${MICRORTI_NATIVE_DIR}/include")
-   target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:MicroRTI::core> Threads::Threads)
-endif ()
+target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:microrti_core_c> Threads::Threads)
 if (TARGET microrti_core_build)
    add_dependencies(microrti_rti microrti_core_build)
 endif ()

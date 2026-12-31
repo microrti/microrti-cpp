@@ -213,8 +213,6 @@ In short; every choice, with its clause, its reason and its test, is in
   federates of several of them that meet in the RTI inside the process.
   * `microrti::closeConnection`, `microrti::isConnected` and the functions of `microrti::EmbeddedRti` are then for what
     was made in the same place. With what another place made they fail, or reach one of their own instead.
-  * On macOS a program that is linked to such a shared object, and does not load it with `dlopen`, may take the core
-    from it: the two then have one.
 * With the shared libraries, the RTI library that was loaded first serves all those of the process that ask for one with
   this file name, on Linux, macOS and Windows. The archives for one platform have the same file names in every version.
   What was built with a newer version works with an older one as long as it uses nothing that came later.
@@ -226,10 +224,11 @@ In short; every choice, with its clause, its reason and its test, is in
   * When it is older, functions may be missing. Windows then does not load the plug-in (`LoadLibrary` fails with the
     error 127), nor start a program linked to such a core (0xC0000139). So it goes for this version with the core of
     0.1.0 or 0.1.1, until the end of the process.
-* A shared object that is linked to the static libraries on Linux without the CMake target `MicroRTI::rti` needs the
-  option `-Wl,--exclude-libs,libmicrorti_core.a`. Without it, and with the packages of 0.1.0 and 0.1.1, it shows the
-  functions of the core: linked to the program, or loaded with `RTLD_GLOBAL`, it gives them to the next one that shows
-  them too.
+* A shared object that is linked to the static libraries without the CMake target `MicroRTI::rti` has to hide the core:
+  on Linux with the option `-Wl,--exclude-libs,libmicrorti_core.a`, on macOS with
+  `-Wl,-load_hidden,<directory>/libmicrorti_core.a` in the place of that library. Without it, and with the packages of
+  0.1.0 and 0.1.1, it shows the functions of the core. On Linux, linked to the program or loaded with `RTLD_GLOBAL`, it
+  gives them to the next one that shows them too; on macOS, to a program that is linked to it.
 * On Windows a DLL of the federate may be unloaded with its RTI ambassadors still connected, in static objects: their
   destructors tell the RTI at once that the federate leaves, wait for the callback in progress, and leave the end of
   the threads to the core. To destroy the ambassadors before `FreeLibrary` avoids what is not covered:
