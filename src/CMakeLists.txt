@@ -69,7 +69,14 @@ foreach (library rti fedtime authorizer)
    target_compile_features(microrti_${library} INTERFACE cxx_std_14)
 endforeach ()
 
-target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:microrti_core_c> Threads::Threads)
+if (BUILD_SHARED_LIBS OR NOT APPLE)
+   target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:microrti_core_c> Threads::Threads)
+else ()
+   # Static: what a federate links has the core, as with the installed package. On macOS microrti_core_c gives it by an
+   # option, and a project older than CMake 3.17 has none of the options of what a static library links to (CMP0099).
+   target_include_directories(microrti_rti PRIVATE "${MICRORTI_NATIVE_DIR}/include")
+   target_link_libraries(microrti_rti PRIVATE $<BUILD_INTERFACE:MicroRTI::core> Threads::Threads)
+endif ()
 if (TARGET microrti_core_build)
    add_dependencies(microrti_rti microrti_core_build)
 endif ()
@@ -93,11 +100,6 @@ if (NOT BUILD_SHARED_LIBS)
    target_link_libraries(microrti_fedtime PUBLIC microrti_rti)
    target_link_libraries(microrti_authorizer PUBLIC microrti_rti)
    target_link_libraries(microrti_rti PUBLIC microrti_fedtime microrti_authorizer)
-   if (UNIX AND NOT APPLE)
-      # For what a federate links, a plug-in for one, by the package as by the sources: the core is in it. With its
-      # functions visible, two plug-ins loaded with RTLD_GLOBAL would both use those of the first, whatever its version.
-      target_link_options(microrti_rti INTERFACE "${MICRORTI_HIDE_CORE}")
-   endif ()
    if (WIN32 AND MICRORTI_TOP_LEVEL)
       # Next to the tests and the examples, whose own directory is the only one where they are sure to find it.
       get_property(_several GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

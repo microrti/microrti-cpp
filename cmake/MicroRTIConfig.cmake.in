@@ -35,7 +35,7 @@ if (NOT TARGET MicroRTI::core)
       add_library(MicroRTI::core STATIC IMPORTED)
       set_target_properties(MicroRTI::core PROPERTIES
          IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@MicroRTI_CORE_FILE@"
-         INTERFACE_LINK_LIBRARIES "@MICRORTI_CORE_SYSTEM_LIBRARIES@")
+         INTERFACE_LINK_LIBRARIES "@MICRORTI_CORE_LINK_LIBRARIES@")
    endif ()
 endif ()
 

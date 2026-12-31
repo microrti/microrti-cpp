@@ -61,13 +61,22 @@ else ()
    set(MICRORTI_CORE_PATH "${_microrti_core_path}")
 endif ()
 
-# What the core needs of the system.
+# What goes with the core where it is linked: what it needs of the system.
 if (WIN32)
-   set(MICRORTI_CORE_SYSTEM_LIBRARIES)
+   set(MICRORTI_CORE_LINK_LIBRARIES)
 elseif (APPLE)
-   set(MICRORTI_CORE_SYSTEM_LIBRARIES "-framework Security" "-framework CoreFoundation" iconv)
+   set(MICRORTI_CORE_LINK_LIBRARIES "-framework Security" "-framework CoreFoundation" iconv)
 else ()
-   set(MICRORTI_CORE_SYSTEM_LIBRARIES Threads::Threads ${CMAKE_DL_LIBS} m)
+   # And an option that keeps its symbols out of those a shared object shows, the plug-in of a user for one: with the
+   # functions of the core visible, two plug-ins loaded with RTLD_GLOBAL would both use those of the first, whatever
+   # its version. It is given as a library, not by target_link_options: the option of a library that a static library
+   # of the user links to in private is lost in a project older than CMake 3.17 (CMP0099).
+   #
+   # For the core alone: a program whose sanitizer is hidden too allocates with it and frees with the system, or the
+   # reverse, wherever another library takes part.
+   get_filename_component(_microrti_core_name "${MICRORTI_CORE_PATH}" NAME)
+   set(MICRORTI_CORE_LINK_LIBRARIES Threads::Threads ${CMAKE_DL_LIBS} m
+      "-Wl,--exclude-libs,${_microrti_core_name}")
 endif ()
 
 if (WIN32)
@@ -79,27 +88,20 @@ else ()
    add_library(MicroRTI::core STATIC IMPORTED GLOBAL)
    set_target_properties(MicroRTI::core PROPERTIES
       IMPORTED_LOCATION "${MICRORTI_CORE_PATH}"
-      INTERFACE_LINK_LIBRARIES "${MICRORTI_CORE_SYSTEM_LIBRARIES}")
+      INTERFACE_LINK_LIBRARIES "${MICRORTI_CORE_LINK_LIBRARIES}")
 endif ()
 
 add_library(microrti_core_c INTERFACE)
 target_include_directories(microrti_core_c INTERFACE "$<BUILD_INTERFACE:${MICRORTI_NATIVE_DIR}/include>")
-if (WIN32)
+if (NOT APPLE)
    target_link_libraries(microrti_core_c INTERFACE MicroRTI::core)
-elseif (APPLE)
+else ()
    # -load_hidden: the symbols of the core stay out of those the RTI library exports.
    target_link_options(microrti_core_c INTERFACE "LINKER:-load_hidden,${MICRORTI_CORE_PATH}")
    # CMake sees an option there, not a file: what holds the core is to be linked again when the core is compiled
    # again.
    set_property(TARGET microrti_core_c APPEND PROPERTY INTERFACE_LINK_DEPENDS "${MICRORTI_CORE_PATH}")
-   target_link_libraries(microrti_core_c INTERFACE ${MICRORTI_CORE_SYSTEM_LIBRARIES})
-else ()
-   target_link_libraries(microrti_core_c INTERFACE MicroRTI::core)
-   # The core alone: a program whose sanitizer is hidden too allocates with it and frees with the system, or the
-   # reverse, wherever another library takes part.
-   get_filename_component(_microrti_core_name "${MICRORTI_CORE_PATH}" NAME)
-   set(MICRORTI_HIDE_CORE "LINKER:--exclude-libs,${_microrti_core_name}")
-   target_link_options(microrti_core_c INTERFACE "${MICRORTI_HIDE_CORE}")
+   target_link_libraries(microrti_core_c INTERFACE ${MICRORTI_CORE_LINK_LIBRARIES})
 endif ()
 if (TARGET microrti_core_build)
    add_dependencies(MicroRTI::core microrti_core_build)

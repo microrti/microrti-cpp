@@ -20,6 +20,8 @@ All notable changes to this project are documented in this file. The format is b
 - On Linux, a plug-in linked to the installed static libraries showed the functions of its core. Two such plug-ins of
   different versions, loaded with `RTLD_GLOBAL`, both used the core of the first. The CMake target `MicroRTI::rti` now
   hides them: a plug-in linked to this version works next to one of any version.
+- On macOS, a project that asks for a CMake older than 3.17 and builds the static libraries from the sources, with
+  `FetchContent` for one, was not linked: the functions of the core were missing.
 
 ## [0.1.1] - 2026-12-30
 

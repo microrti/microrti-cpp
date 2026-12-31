@@ -50,6 +50,19 @@ if (NOT WIN32)
    add_test(NAME plug_in_alone COMMAND plug_in_host "$<TARGET_FILE:plug_in>")
    add_test(NAME plug_in_after_another COMMAND plug_in_host "$<TARGET_FILE:other_core>" "$<TARGET_FILE:plug_in>")
    set_tests_properties(plug_in_alone plug_in_after_another PROPERTIES TIMEOUT 120)
+
+   # The same from a project for CMake 3.15, whose plug-in knows MicroRTI by a static library of its own only.
+   cmake_policy(PUSH)
+   cmake_policy(VERSION 3.15)
+   add_library(library_of_older STATIC plug_in.cpp)
+   set_target_properties(library_of_older PROPERTIES POSITION_INDEPENDENT_CODE ON)
+   target_link_libraries(library_of_older PRIVATE MicroRTI::rti MicroRTI::fedtime MicroRTI::authorizer)
+   add_library(plug_in_of_older MODULE plug_in_of_library.cpp)
+   target_link_libraries(plug_in_of_older PRIVATE library_of_older)
+   cmake_policy(POP)
+   add_test(NAME plug_in_of_older_project
+      COMMAND plug_in_host "$<TARGET_FILE:other_core>" "$<TARGET_FILE:plug_in_of_older>")
+   set_tests_properties(plug_in_of_older_project PROPERTIES TIMEOUT 120)
 endif ()
 
 if (NOT _type STREQUAL "SHARED_LIBRARY")
